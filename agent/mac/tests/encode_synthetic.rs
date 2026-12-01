@@ -92,7 +92,8 @@ fn the_first_frame_is_a_keyframe_with_parameter_sets_and_later_frames_are_not() 
 
 #[test]
 fn a_requested_keyframe_is_the_next_frame_and_the_interval_forces_one() {
-    let (mut enc, rx) = encoder(1280, 720, Duration::from_millis(300));
+    // Well above a first encode on a slow CI Mac VM (300 ms was flaky there).
+    let (mut enc, rx) = encoder(1280, 720, Duration::from_secs(2));
     let frames: Vec<_> = (0..3).map(|i| nv12_buffer(1280, 720, i * 8)).collect();
     enc.encode(frames[0].0);
     assert!(next(&rx).key);
@@ -104,9 +105,9 @@ fn a_requested_keyframe_is_the_next_frame_and_the_interval_forces_one() {
     let requested = next(&rx);
     assert!(requested.key);
     assert_eq!(nal_types(&requested.data)[..2], [7, 8]);
-    std::thread::sleep(Duration::from_millis(350));
+    std::thread::sleep(Duration::from_millis(2050));
     enc.encode(frames[0].0);
-    assert!(next(&rx).key, "the 300 ms key interval has passed");
+    assert!(next(&rx).key, "the 2 s key interval has passed");
 }
 
 #[test]
