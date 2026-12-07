@@ -576,7 +576,11 @@ already updated:
   minutes; compare the stutter of large screen changes with the previous version (video
   passes one more process).
 - The same with the installed Tailscale running.
-- Start again: no login, and the gateway page opens after a few seconds.
+- Start again, 20 times: no login, and the gateway page opens every time after a few seconds,
+  never the unreachable page.
+- Mac (agent) at 3840x2160 for several 20 s sessions on an otherwise idle computer: packet loss
+  as low as with a direct connection. (On a test network the relay lost nothing on an idle
+  computer, and up to 1.5 % while every core was busy.)
 - Expire the node's key in the admin console while the app is open: the login page appears,
   its button becomes active within about 20 seconds, and the gateway opens after the login.
 - Account switch: sign in with an account the gateway does not allow, choose **Tailscale 계정
