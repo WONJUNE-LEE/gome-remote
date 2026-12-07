@@ -6,27 +6,30 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"tailscale.com/client/local"
 )
 
-type dialFunc func(ctx context.Context, network, addr string) (net.Conn, error)
+// dialFunc dials inside the node's own network stack. tsnet's Server.Dial is not used: for an
+// address that is not a peer it goes out through the operating system, and so through a
+// Tailscale installed on the device.
+type dialFunc func(ctx context.Context, addr netip.AddrPort) (net.Conn, error)
 
-// Both retries come from measured behaviour of a tsnet node in another app of the owner.
 const (
 	dialLimit = 30 * time.Second
-	// After a network change a connect waited 7 to 15 s for its next SYN resend; a fresh dial
-	// gets through sooner.
+	// Measured on a tsnet node in another app of the owner: after a network change a connect
+	// waited 7 to 15 s for its next SYN resend; a fresh dial gets through sooner.
 	dialAttempt = 3 * time.Second
-	// The first dial after Running failed with "no such host".
-	lookupLimit = 5 * time.Second
-	lookupPause = 250 * time.Millisecond
 )
 
 // proxy is the loopback HTTP proxy the app's window uses. It serves CONNECT to the
 // configured gateway and refuses everything else.
 type proxy struct {
+	peers   *local.Client
 	dial    dialFunc
 	gateway atomic.Value // string, normalised "host:port"
 }
@@ -53,7 +56,7 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), dialLimit)
 	defer cancel()
-	up, err := dialGateway(ctx, p.dial, gateway)
+	up, err := p.dialGateway(ctx, gateway)
 	if err != nil {
 		logf("proxy: %v", err)
 		http.Error(w, "gateway unreachable", http.StatusBadGateway)
@@ -80,24 +83,33 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	<-done
 }
 
-func dialGateway(ctx context.Context, dial dialFunc, addr string) (net.Conn, error) {
-	lookupEnd := time.Now().Add(lookupLimit)
+func (p *proxy) dialGateway(ctx context.Context, gateway string) (net.Conn, error) {
+	addr, err := p.peerAddr(ctx, gateway)
+	if err != nil {
+		return nil, err
+	}
 	for {
 		attempt, cancel := context.WithTimeout(ctx, dialAttempt)
-		conn, err := dial(attempt, "tcp", addr)
+		conn, err := p.dial(attempt, addr)
 		slow := attempt.Err() != nil
 		cancel()
-		if err == nil || ctx.Err() != nil {
+		if err == nil || ctx.Err() != nil || !slow {
 			return conn, err
 		}
-		if slow {
-			continue
-		}
-		var dns *net.DNSError
-		unknown := errors.As(err, &dns) || strings.Contains(err.Error(), "no such host")
-		if !unknown || time.Now().After(lookupEnd) {
-			return nil, err
-		}
-		time.Sleep(lookupPause)
 	}
+}
+
+// peerAddr finds the gateway's address among the node's peers.
+func (p *proxy) peerAddr(ctx context.Context, gateway string) (netip.AddrPort, error) {
+	host, port, _ := net.SplitHostPort(gateway)
+	st, err := p.peers.Status(ctx)
+	if err != nil {
+		return netip.AddrPort{}, err
+	}
+	for _, peer := range st.Peer {
+		if strings.TrimSuffix(strings.ToLower(peer.DNSName), ".") == host && len(peer.TailscaleIPs) > 0 {
+			return netip.ParseAddrPort(net.JoinHostPort(peer.TailscaleIPs[0].String(), port))
+		}
+	}
+	return netip.AddrPort{}, errors.New("the gateway is not in this tailnet")
 }

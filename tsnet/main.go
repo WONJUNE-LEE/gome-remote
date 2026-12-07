@@ -115,6 +115,9 @@ func run() error {
 		return err
 	}
 	os.Setenv("TS_LOGS_DIR", cfg.StateDir)
+	// With its cached network map a node reports Running before the control server has
+	// answered, often without any peers. Without the cache, Running means the peers are known.
+	envknob.Setenv("TS_USE_CACHED_NETMAP", "false")
 
 	node := &tsnet.Server{
 		Dir:      cfg.StateDir,
@@ -130,7 +133,8 @@ func run() error {
 		return err
 	}
 
-	p := &proxy{dial: node.Dial}
+	dialer := node.Sys().Dialer.Get()
+	p := &proxy{peers: client, dial: dialer.NetstackDialTCP}
 	p.setGateway(cfg.Gateway)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -139,7 +143,7 @@ func run() error {
 	go http.Serve(ln, p)
 	go watchState(client, ln.Addr().(*net.TCPAddr).Port)
 
-	relays := &relaySlot{dial: node.Dial}
+	relays := &relaySlot{dial: dialer.NetstackDialUDP}
 	for in.Scan() {
 		var c command
 		if err := json.Unmarshal(in.Bytes(), &c); err != nil {
@@ -150,8 +154,8 @@ func run() error {
 			p.setGateway(c.Gateway)
 			continue
 		}
-		// Not inline: a logout waits for the control server and a dial for the node, and the
-		// end of stdin must be seen at once.
+		// Not inline: a logout waits for the control server, and the end of stdin must be seen
+		// at once.
 		go func() {
 			if c.Logout {
 				if err := switchAccount(client, cfg.Hostname); err != nil {

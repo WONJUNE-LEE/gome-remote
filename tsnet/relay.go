@@ -13,7 +13,6 @@ import (
 )
 
 const (
-	relayDialLimit = 5 * time.Second
 	// A key frame arrives as one burst; a default socket buffer could drop part of it.
 	relayBuffer = 4 << 20
 	// A read error (for example "port unreachable" from an earlier send) does not end a
@@ -21,12 +20,12 @@ const (
 	relayErrorPause = 10 * time.Millisecond
 )
 
-func relayTarget(ip string, port uint16) (string, error) {
+func relayTarget(ip string, port uint16) (netip.AddrPort, error) {
 	addr, err := netip.ParseAddr(ip)
 	if err != nil || port == 0 || !tsaddr.IsTailscaleIP(addr) {
-		return "", errors.New("not a tailnet address")
+		return netip.AddrPort{}, errors.New("not a tailnet address")
 	}
-	return netip.AddrPortFrom(addr, port).String(), nil
+	return netip.AddrPortFrom(addr, port), nil
 }
 
 // relaySlot holds the one open relay; opening a new one closes the previous one.
@@ -47,9 +46,7 @@ func (s *relaySlot) open(ip string, port uint16) (int, error) {
 		s.current.close()
 		s.current = nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), relayDialLimit)
-	defer cancel()
-	remote, err := s.dial(ctx, "udp", target)
+	remote, err := s.dial(context.Background(), target)
 	if err != nil {
 		return 0, err
 	}
