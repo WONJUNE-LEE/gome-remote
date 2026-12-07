@@ -356,6 +356,11 @@ app
       const { authUrl } = tailnet.state();
       if (authUrl.startsWith("https://")) await shell.openExternal(authUrl);
     });
+    handle("setup", "setup:logout", () => {
+      tailnet.logout();
+      // Kept-alive connections belong to the old account's node address.
+      return window.webContents.session.closeAllConnections();
+    });
     // The Mac agent's media: the page talks to a loopback port and the node carries it to
     // the Mac. Answers null when the gateway is not on the node.
     handle("gateway", "remote:media-relay", (address, port) => {

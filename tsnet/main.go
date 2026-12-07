@@ -3,8 +3,9 @@
 // configured gateway, and relays one UDP flow (the Mac agent's media) on request.
 //
 // Protocol, one JSON object per line. First stdin line: {stateDir, hostname, gateway}.
-// Later stdin lines: {gateway} changes the proxy's target, {id, ip, port} opens a relay and
-// is answered with {id, port} or {id, error}. Every other stdout line is the node's state:
+// Later stdin lines: {gateway} changes the proxy's target, {logout: true} signs the node out
+// and asks for a new login, {id, ip, port} opens a relay and is answered with {id, port} or
+// {id, error}. Every other stdout line is the node's state:
 // {state, authUrl, proxyPort, error}. The end of stdin ends the process, so it never
 // outlives the app. Logs go to stderr.
 package main
@@ -37,6 +38,7 @@ type config struct {
 
 type command struct {
 	Gateway string `json:"gateway"`
+	Logout  bool   `json:"logout"`
 	ID      int    `json:"id"`
 	IP      string `json:"ip"`
 	Port    uint16 `json:"port"`
@@ -148,9 +150,15 @@ func run() error {
 			p.setGateway(c.Gateway)
 			continue
 		}
-		// Not inline: a dial waits while the node is not running, and the end of stdin must
-		// be seen at once.
+		// Not inline: a logout waits for the control server and a dial for the node, and the
+		// end of stdin must be seen at once.
 		go func() {
+			if c.Logout {
+				if err := switchAccount(client, cfg.Hostname); err != nil {
+					logf("logout: %v", err)
+				}
+				return
+			}
 			port, err := relays.open(c.IP, c.Port)
 			if err != nil {
 				emit(relayReply{ID: c.ID, Error: err.Error()})
@@ -160,6 +168,25 @@ func run() error {
 		}()
 	}
 	return nil
+}
+
+// switchAccount signs the node out and asks for a login URL. A logout also drops the node's
+// settings, so they are set again as tsnet does at start; without them the new node would
+// get the computer's plain name.
+func switchAccount(client *local.Client, hostname string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := client.Logout(ctx); err != nil {
+		return err
+	}
+	prefs := ipn.NewPrefs()
+	prefs.Hostname = hostname
+	prefs.WantRunning = true
+	prefs.ControlURL = os.Getenv("TS_CONTROL_URL")
+	if err := client.Start(ctx, ipn.Options{UpdatePrefs: prefs}); err != nil {
+		return err
+	}
+	return client.StartLoginInteractive(ctx)
 }
 
 // watchState prints the node's state whenever it changes.

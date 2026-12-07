@@ -1175,6 +1175,7 @@ function setupPageRuns(pageUrl, setup) {
     "current",
     "retry",
     "login",
+    "logout",
     "form",
     "address",
     "error",

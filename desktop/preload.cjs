@@ -70,6 +70,7 @@ if (location.protocol === "file:")
       retry: () => ipcRenderer.invoke("setup:retry"),
       node: () => ipcRenderer.invoke("setup:node"),
       login: () => ipcRenderer.invoke("setup:login"),
+      logout: () => ipcRenderer.invoke("setup:logout"),
       onNode: (callback) => {
         ipcRenderer.on("setup:node-state", (_event, node) => callback(node));
       },

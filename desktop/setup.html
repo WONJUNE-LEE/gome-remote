@@ -129,6 +129,9 @@
       #login {
         margin-bottom: 24px;
       }
+      #logout {
+        margin-top: 24px;
+      }
       button:disabled {
         opacity: 0.5;
         cursor: default;
@@ -186,6 +189,9 @@
         <p id="error" role="alert"></p>
         <button id="save" class="primary" type="submit">열기</button>
       </form>
+      <button id="logout" type="button" hidden>
+        다른 Tailscale 계정으로 로그인
+      </button>
     </main>
     <script>
       const $ = (id) => document.getElementById(id);
@@ -209,9 +215,16 @@
         $("current").hidden = false;
       };
       let saved = "";
+      // The way out of a wrong account: the gateway refuses it or is in another tailnet.
+      const showLogout = (node) => {
+        $("logout").hidden = !["Running", "NeedsMachineAuth"].includes(
+          node?.state,
+        );
+      };
       // The app's Tailscale node is not ready. The main process opens the gateway as soon
       // as it is, so a later "Running" means that the gateway is opening now.
       const showNode = (node) => {
+        showLogout(node);
         $("retry").hidden = true;
         $("login").hidden = node.state !== "NeedsLogin";
         $("login").disabled = !node.canLogin;
@@ -234,6 +247,7 @@
         .then(([address, node]) => {
           saved = address;
           $("address").value = address;
+          showLogout(node);
           if (node && node.state !== "Running") showNode(node);
           else if (unreachable && address) {
             show("서버에 연결할 수 없습니다", address);
@@ -246,6 +260,11 @@
         });
       $("login").onclick = () => {
         setup.login().catch((error) => {
+          $("error").textContent = readable(error);
+        });
+      };
+      $("logout").onclick = () => {
+        setup.logout().catch((error) => {
           $("error").textContent = readable(error);
         });
       };

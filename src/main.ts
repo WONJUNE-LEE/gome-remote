@@ -1,5 +1,5 @@
 import Guacamole from "../vendor/guacamole.js";
-import { ApiError, api, appMode, autoResolution } from "./api";
+import { ApiError, api, appMode, autoResolution, bridgeVersion } from "./api";
 import { createAgentSession, type AgentSession } from "./agent";
 import { swapKeysym } from "./agent-input";
 import { endText, startFailureReason } from "./agent-messages";
@@ -310,13 +310,17 @@ function showLoading() {
 // The screens for a failure are decided in flow.ts. "다시 시도" is shown on both: a
 // refused login can be fixed by switching the Tailscale account on this device.
 function showFailure(kind: string | undefined) {
-  const screen = errorScreen(kind, appMode);
+  const screen = errorScreen(kind, appMode, bridgeVersion >= 6);
   showScreen("state");
   el("state-spinner").hidden = true;
   el("state-title").hidden = false;
   el("state-actions").hidden = false;
   el("state-title").textContent = screen.title;
   el("state-address").hidden = !screen.showAddressButton;
+  el("state-address").textContent =
+    screen.screen === "forbidden"
+      ? "Tailscale 계정 바꾸기"
+      : "서버 주소 바꾸기";
 }
 
 function syncViewerMenu() {

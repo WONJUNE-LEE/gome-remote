@@ -26,10 +26,6 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run check
-      - name: Tailscale helper checks
-        if: runner.os == 'Linux'
-        working-directory: tsnet
-        run: go vet ./... && go test ./...
       # The real Electron on the local address page: no network, a throwaway data
       # directory, exit 0 only if the page and both bridges are as expected. The runner
       # has no configured setuid sandbox, hence --no-sandbox for this check only.

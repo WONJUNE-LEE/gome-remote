@@ -63,9 +63,10 @@ Inside the app: the window reaches the tailnet through a helper process (gome-re
 - The Mac agent accepts HTTP only from the gateway's tailnet address and only with the
   gateway's token; the video and the input then travel between your device and the Mac
   directly, encrypted (DTLS-SRTP), and never pass through the gateway.
-- The app never uses the Tailscale installed on the device, whether it runs or not. Its node
-  belongs to the person who signed in, keeps its key in the app's data directory and stops
-  with the app. Known limit: while the app runs, other programs on the same device can reach
+- The app does not need the Tailscale installed on the device and uses its own node whether
+  that one runs or not (an address the node does not know is dialled through the device's
+  normal network). The node belongs to the person who signed in, keeps its key in the app's
+  data directory and stops with the app. Known limit: while the app runs, other programs on the same device can reach
   the gateway through the app's loopback proxy, as they can with an installed Tailscale.
 - The desktop is shown inside the app. Nothing opens another remote desktop client.
 - The gateway and `guacd` decrypt desktop traffic and keyboard input. Run them on a machine
@@ -329,7 +330,9 @@ On first launch the app asks for the server address, for example
 `your-server.your-tailnet.ts.net:8450`. Then it says **Tailscale 로그인이 필요합니다**:
 choose **브라우저에서 로그인** and sign in with an account the gateway allows. The gateway's
 own page opens by itself after that. This is needed once per device, and again when
-Tailscale expires the device's key (the app then shows the same page). If your tailnet
+Tailscale expires the device's key (the app then shows the same page). Signed in with the
+wrong account? **다른 Tailscale 계정으로 로그인** on the address page signs the app's node out
+and asks again. If your tailnet
 approves devices by hand, approve `gome-remote-<computer>` in the Tailscale admin console.
 On a Mac, allow the **Local Network** prompt: it lets the node connect directly to machines
 on the same network instead of through a relay. Starting the app a second time brings the
@@ -489,7 +492,7 @@ npm run build:tsnet   # the app's Tailscale helper into tsnet/bin (needs Go)
 npm start         # the desktop app (Electron)
 ```
 
-The helper's source is in `tsnet/` (`go vet ./... && go test ./...` there). `GO=/path/to/go`
+The helper's source is in `tsnet/` (`go vet ./...` there). `GO=/path/to/go`
 names a Go that is not on `PATH`. The app does not start the helper for a gateway on
 `http://127.0.0.1`.
 

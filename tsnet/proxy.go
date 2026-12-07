@@ -13,13 +13,13 @@ import (
 
 type dialFunc func(ctx context.Context, network, addr string) (net.Conn, error)
 
+// Both retries come from measured behaviour of a tsnet node in another app of the owner.
 const (
 	dialLimit = 30 * time.Second
-	// A TCP connect inside the node resends its SYN at 1, 3, 7 and 15 s. While the path is
-	// still coming up (right after start or a network change) a fresh dial gets through
-	// sooner than the next resend.
+	// After a network change a connect waited 7 to 15 s for its next SYN resend; a fresh dial
+	// gets through sooner.
 	dialAttempt = 3 * time.Second
-	// Right after Running, MagicDNS may not know the gateway's name yet.
+	// The first dial after Running failed with "no such host".
 	lookupLimit = 5 * time.Second
 	lookupPause = 250 * time.Millisecond
 )

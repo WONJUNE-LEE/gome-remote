@@ -99,7 +99,7 @@ test("the server address is app-only, rows that cannot open have real disabled b
 });
 
 test("main.ts takes its failure screens and its connection policy from flow.ts", () => {
-  assert.match(main, /errorScreen\(kind, appMode\)/);
+  assert.match(main, /errorScreen\(kind, appMode, bridgeVersion >= 6\)/);
   assert.match(main, /connectFailure\(kind\)/);
   assert.match(main, /createSessionFlow\(/);
   // No timer starts a connection: the only timers are the clipboard notice's 4 seconds,

@@ -131,6 +131,7 @@ test("address-page functions exist only on the local file page", async () => {
   assert.deepEqual([...Object.keys(exposed.desktopSetup)].sort(), [
     "current",
     "login",
+    "logout",
     "node",
     "onNode",
     "retry",

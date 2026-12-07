@@ -99,6 +99,8 @@ function createTailnet({ directory, stateDir, onState }) {
       if (started) send({ gateway: target });
       else launch();
     },
+    // Signs the node out; its state then asks for a new login.
+    logout: () => send({ logout: true }),
     // Opens the UDP relay to a tailnet address and resolves its loopback port. There is
     // one relay: a new one replaces the last.
     relay: (ip, port) =>
