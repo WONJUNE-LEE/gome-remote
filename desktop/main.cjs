@@ -15,8 +15,18 @@ const { pathToFileURL } = require("node:url");
 const { AddressStore, gatewayOrigin } = require("./address.cjs");
 const { createUpdater } = require("./updater.cjs");
 const { createClipboardService } = require("./clipboard.cjs");
+const { createTailnet, proxyFor } = require("./tailnet.cjs");
 const smokeTest = process.argv.includes("--smoke-test");
 let smokeTimer;
+
+// One app per data directory: two would run two Tailscale nodes on the same state. A
+// second start only brings the first window to the front.
+if (!smokeTest && !app.requestSingleInstanceLock()) app.exit(0);
+app.on("second-instance", () => {
+  if (!window || window.isDestroyed()) return;
+  if (window.isMinimized()) window.restore();
+  window.focus();
+});
 
 // The app is a thin window: it shows the gateway's own web page. The only local page is
 // setup.html, where the user types the server address.
@@ -34,6 +44,11 @@ const ERR_ABORTED = -3;
 let window;
 let store;
 let gateway = ""; // configured gateway origin, "" until the user enters one
+let tailnet; // the app's own Tailscale node (tailnet.cjs)
+let nodeRunning = false;
+let onSetup = false; // the address page is what the window shows or is loading
+// A development gateway on http://127.0.0.1 does not use the node.
+const onTailnet = () => gateway.startsWith("https:");
 let fullscreenTarget = false;
 let fullscreenTransition = false;
 // How long the page may take to answer a key lock script. A denied fullscreen permission
@@ -231,6 +246,7 @@ function setMenu() {
   applyViewerState(viewerState);
 }
 function showSetup(reason) {
+  onSetup = true;
   // The address page has no viewer: close the menu entries and leave fullscreen, or a
   // viewer opened a moment ago would keep them enabled for a page that ignores them.
   applyViewerState(closedViewer);
@@ -246,8 +262,39 @@ function showSetup(reason) {
     .loadURL(reason ? `${setupPage}?reason=${reason}` : setupPage)
     .catch(() => {});
 }
-function openGateway() {
+const useNodeProxy = () =>
+  window.webContents.session.setProxy(
+    proxyFor(gateway, tailnet.state().proxyPort),
+  );
+// Opens the gateway, or the address page until the node is running (it shows what the node
+// waits for, and nodeChanged comes back here).
+async function openGateway() {
+  if (onTailnet()) {
+    tailnet.open(gateway);
+    if (!nodeRunning) return showSetup();
+    await useNodeProxy();
+  }
+  onSetup = false;
   return window.loadURL(gateway).catch(() => {});
+}
+// What the address page may know about the node; the login URL stays here.
+function nodeView() {
+  if (!onTailnet()) return null;
+  const { state, authUrl, error } = tailnet.state();
+  return { state, canLogin: !!authUrl, error };
+}
+function nodeChanged({ state }) {
+  const wasRunning = nodeRunning;
+  nodeRunning = state === "Running";
+  if (!onTailnet() || window.isDestroyed()) return;
+  // The login expired behind an open page: nothing there works until it is renewed.
+  if (!onSetup && (state === "NeedsLogin" || state === "NeedsMachineAuth"))
+    void showSetup();
+  if (onSetup) window.webContents.send("setup:node-state", nodeView());
+  if (nodeRunning && !wasRunning) {
+    if (onSetup) void openGateway();
+    else void useNodeProxy(); // the helper was restarted behind an open page
+  }
 }
 function openExternal(url) {
   try {
@@ -285,6 +332,13 @@ app
     );
     store = new AddressStore(path.join(userData, "gateway.json"));
     gateway = await store.load();
+    tailnet = createTailnet({
+      directory: app.isPackaged
+        ? process.resourcesPath
+        : path.join(__dirname, "../tsnet/bin"),
+      stateDir: path.join(userData, "tsnet"),
+      onState: nodeChanged,
+    });
 
     handle("setup", "setup:current", () => gateway);
     handle("setup", "setup:save", async (address) => {
@@ -296,6 +350,23 @@ app
     handle("setup", "setup:retry", () => {
       if (!gateway) throw new Error("서버 주소를 먼저 입력해주세요.");
       void openGateway();
+    });
+    handle("setup", "setup:node", nodeView);
+    handle("setup", "setup:login", async () => {
+      const { authUrl } = tailnet.state();
+      if (authUrl.startsWith("https://")) await shell.openExternal(authUrl);
+    });
+    // The Mac agent's media: the page talks to a loopback port and the node carries it to
+    // the Mac. Answers null when the gateway is not on the node.
+    handle("gateway", "remote:media-relay", (address, port) => {
+      if (
+        typeof address !== "string" ||
+        !Number.isInteger(port) ||
+        port < 1 ||
+        port > 65535
+      )
+        throw new Error("Invalid relay target.");
+      return onTailnet() ? tailnet.relay(address, port) : null;
     });
     handle("gateway", "remote:open-setup", () => {
       void showSetup();
@@ -480,15 +551,16 @@ app
       // Run with a throwaway --user-data-dir: with no saved address it only shows the
       // local address page, so there is no network and no real settings are touched.
       const state = await window.webContents.executeJavaScript(
-        "({page: location.href.split(/[?#]/)[0], title: document.title, bridgeVersion: window.desktop.bridgeVersion, read: typeof window.desktop.readClipboard, keyLock: typeof window.desktop.keyLock, setup: typeof window.desktopSetup.save})",
+        "({page: location.href.split(/[?#]/)[0], title: document.title, bridgeVersion: window.desktop.bridgeVersion, read: typeof window.desktop.readClipboard, keyLock: typeof window.desktop.keyLock, relay: typeof window.desktop.mediaRelay, setup: typeof window.desktopSetup.save})",
       );
       console.log(JSON.stringify(state));
       if (
         state.page !== setupPage ||
         state.title !== "Gome Remote" ||
-        state.bridgeVersion !== 5 ||
+        state.bridgeVersion !== 6 ||
         state.read !== "function" ||
         state.keyLock !== "function" ||
+        state.relay !== "function" ||
         state.setup !== "function"
       )
         throw new Error("The address page or the bridge is not as expected.");

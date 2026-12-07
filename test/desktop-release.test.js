@@ -133,7 +133,17 @@ test("with the variables it signs the app with the keychain and then verifies st
   };
   assert.equal(signMac(context, { env, ...r }), true);
   const app = appPath;
+  // The Tailscale helper first: --deep does not reach into Contents/Resources.
   assert.deepEqual(r.calls[0], [
+    "codesign",
+    "--force",
+    "--sign",
+    "Gome Remote Desktop Signing",
+    "--keychain",
+    "/tmp/k.keychain-db",
+    path.join(app, "Contents", "Resources", "gome-remote-tsnet"),
+  ]);
+  assert.deepEqual(r.calls[1], [
     "codesign",
     "--force",
     "--deep",
@@ -143,7 +153,7 @@ test("with the variables it signs the app with the keychain and then verifies st
     "/tmp/k.keychain-db",
     app,
   ]);
-  assert.deepEqual(r.calls[1], [
+  assert.deepEqual(r.calls[2], [
     "codesign",
     "--verify",
     "--deep",
@@ -151,8 +161,8 @@ test("with the variables it signs the app with the keychain and then verifies st
     "--verbose=2",
     app,
   ]);
-  assert.deepEqual(r.calls[2], ["codesign", "-d", "-r-", app]);
-  assert.equal(r.calls.length, 3);
+  assert.deepEqual(r.calls[3], ["codesign", "-d", "-r-", app]);
+  assert.equal(r.calls.length, 4);
 });
 
 test("the function electron-builder calls signs, verifies and prints the requirement", async () => {
@@ -165,12 +175,13 @@ test("the function electron-builder calls signs, verifies and prints the require
   assert.deepEqual(
     r.calls.map((call) => call.slice(0, 3)),
     [
+      ["codesign", "--force", "--sign"],
       ["codesign", "--force", "--deep"],
       ["codesign", "--verify", "--deep"],
       ["codesign", "-d", "-r-"],
     ],
   );
-  assert.deepEqual(r.calls[2], ["codesign", "-d", "-r-", appPath]);
+  assert.deepEqual(r.calls[3], ["codesign", "-d", "-r-", appPath]);
   // And with no variables it is a no-op that still resolves.
   const none = recorder();
   await mac(context, { env: {}, ...none });

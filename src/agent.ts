@@ -25,6 +25,9 @@ export type EndReason = "disconnected" | "unsupported" | "timeout" | "replaced";
 export interface AgentDeps {
   // Sends the page's offer to the gateway and resolves the agent's answer SDP.
   signal(offerSdp: string): Promise<{ sdp: string }>;
+  // The app has its own Tailscale node: opens a loopback UDP port that leads to the agent's
+  // address, or answers null when that address can be reached directly.
+  relay?(address: string, port: number): Promise<number | null>;
   // The first picture is on screen.
   onFirstFrame(): void;
   // The session ended without the page asking for it (never called after close()).
@@ -41,6 +44,21 @@ export interface AgentDeps {
   onChannelOpen?(): void;
   // Anything the agent sends besides `replaced` (which ends the session by itself).
   onAgentMessage?(m: Exclude<AgentMessage, { type: "replaced" }>): void;
+}
+
+// Points the agent's answer at the app's relay: its one UDP host candidate becomes the
+// loopback port the relay listens on.
+export async function relayedAnswer(
+  sdp: string,
+  relay: NonNullable<AgentDeps["relay"]>,
+): Promise<string> {
+  const candidate = /^(a=candidate:\S+ \d+ udp \d+ )(\S+) (\d+)(?= typ host)/im;
+  const found = candidate.exec(sdp);
+  if (!found) return sdp;
+  const port = await relay(found[2], Number(found[3]));
+  return port === null
+    ? sdp
+    : sdp.replace(candidate, `${found[1]}127.0.0.1 ${port}`);
 }
 
 export interface FrameReport {
@@ -375,10 +393,11 @@ export function createAgentSession(deps: AgentDeps): AgentSession {
         if (closed || ended) return;
         const answer = await deps.signal(connection.localDescription!.sdp);
         if (closed || ended) return;
-        await connection.setRemoteDescription({
-          type: "answer",
-          sdp: answer.sdp,
-        });
+        const sdp = deps.relay
+          ? await relayedAnswer(answer.sdp, deps.relay)
+          : answer.sdp;
+        if (closed || ended) return;
+        await connection.setRemoteDescription({ type: "answer", sdp });
         watchFirstFrame();
       } catch (error) {
         if (!closed && !ended) {

@@ -18,10 +18,14 @@ const { contextBridge, ipcRenderer } = require("electron");
 // dialog), restartUpdate() installs a downloaded update, and onUpdateReady(callback) is
 // called with the version once one is downloaded. On Windows and Linux the window has no
 // menu bar and no OS title bar any more: the page's top bar replaces both.
+// Version 6 adds mediaRelay(address, port): the app has its own Tailscale node, so the
+// page's WebRTC connection to the Mac agent goes through a loopback UDP port. It answers
+// that port, or null when the gateway is not reached through the node (then the agent's
+// own address is used). There is one relay; a new one replaces the last.
 // The main process answers these calls only while the window shows the configured
 // gateway origin, so exposing them here grants nothing to any other page.
 const bridge = {
-  bridgeVersion: 5,
+  bridgeVersion: 6,
   fullscreen: (enabled) => ipcRenderer.invoke("remote:fullscreen", enabled),
   fullscreenState: () => ipcRenderer.invoke("remote:fullscreen-state"),
   viewerState: (state) => ipcRenderer.invoke("remote:viewer-state", state),
@@ -30,6 +34,8 @@ const bridge = {
     ipcRenderer.invoke("remote:clipboard-write", text, opts),
   keyLockSupported: process.platform === "win32",
   keyLock: (on) => ipcRenderer.invoke("remote:key-lock", on),
+  mediaRelay: (address, port) =>
+    ipcRenderer.invoke("remote:media-relay", address, port),
   openSetup: () => ipcRenderer.invoke("remote:open-setup"),
   updateState: () => ipcRenderer.invoke("remote:update-state"),
   checkUpdate: () => ipcRenderer.invoke("remote:check-update"),
@@ -62,5 +68,10 @@ if (location.protocol === "file:")
       current: () => ipcRenderer.invoke("setup:current"),
       save: (address) => ipcRenderer.invoke("setup:save", address),
       retry: () => ipcRenderer.invoke("setup:retry"),
+      node: () => ipcRenderer.invoke("setup:node"),
+      login: () => ipcRenderer.invoke("setup:login"),
+      onNode: (callback) => {
+        ipcRenderer.on("setup:node-state", (_event, node) => callback(node));
+      },
     }),
   );

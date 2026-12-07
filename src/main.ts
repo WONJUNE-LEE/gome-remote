@@ -1060,6 +1060,7 @@ async function connectAgent(
         height: size.height,
         sdp,
       }),
+    relay: api.mediaRelay,
     onFirstFrame: () => {
       if (current !== generation) return;
       flow.connected();

@@ -32,10 +32,10 @@ function load(protocol = "https:", platform = "win32") {
   return { ipc, calls, exposed };
 }
 
-test("the bridge announces version 5 and exposes only the viewer, fullscreen, clipboard, updater and address-page functions", () => {
+test("the bridge announces version 6 and exposes only the viewer, fullscreen, clipboard, updater, relay and address-page functions", () => {
   const { exposed } = load();
   assert.deepEqual([...Object.keys(exposed)], ["desktop"]);
-  assert.equal(exposed.desktop.bridgeVersion, 5);
+  assert.equal(exposed.desktop.bridgeVersion, 6);
   assert.deepEqual([...Object.keys(exposed.desktop)].sort(), [
     "bridgeVersion",
     "checkUpdate",
@@ -43,6 +43,7 @@ test("the bridge announces version 5 and exposes only the viewer, fullscreen, cl
     "fullscreenState",
     "keyLock",
     "keyLockSupported",
+    "mediaRelay",
     "onFullscreenChange",
     "onUpdateReady",
     "onViewerAction",
@@ -64,7 +65,7 @@ test("the bridge announces version 5 and exposes only the viewer, fullscreen, cl
   assert.ok(Object.isFrozen(exposed.desktop));
 });
 
-test("keyLockSupported is true on Windows only, and the bridge is version 5 everywhere", () => {
+test("keyLockSupported is true on Windows only, and the bridge is version 6 everywhere", () => {
   for (const [platform, expected] of [
     ["win32", true],
     ["darwin", false],
@@ -72,7 +73,7 @@ test("keyLockSupported is true on Windows only, and the bridge is version 5 ever
   ]) {
     const { exposed } = load("https:", platform);
     assert.strictEqual(exposed.desktop.keyLockSupported, expected, platform);
-    assert.equal(exposed.desktop.bridgeVersion, 5, platform);
+    assert.equal(exposed.desktop.bridgeVersion, 6, platform);
     assert.equal(typeof exposed.desktop.keyLock, "function", platform);
   }
 });
@@ -129,6 +130,9 @@ test("address-page functions exist only on the local file page", async () => {
   const { exposed, calls } = load("file:");
   assert.deepEqual([...Object.keys(exposed.desktopSetup)].sort(), [
     "current",
+    "login",
+    "node",
+    "onNode",
     "retry",
     "save",
   ]);

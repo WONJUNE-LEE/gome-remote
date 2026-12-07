@@ -560,3 +560,28 @@ replaced during the restart); what only the Mac shows is below, at an hour the o
 - Any other system stop restarts too, so the user's "Stop sharing" and the 30-day re-confirmation
   (P4) no longer end a session by themselves: record the `restarting` line and any `giving up` line
   in each case.
+
+## Pending: the app's own Tailscale node (not yet run on real devices)
+
+Checked on Linux against Tailscale's test control server, not against a real tailnet: first
+login, the gateway opening by itself, an expired key leading back to the login page, a killed
+helper being restarted, and the helper ending with the app (SIGKILL included).
+
+On each of Windows, Mac and Linux, with the installed Tailscale stopped and the gateway
+already updated:
+
+- First start: address, **브라우저에서 로그인**, and the gateway page opens by itself. The node
+  is listed as `gome-remote-<computer>`, without a tag, and the gateway sees the right login.
+- Ubuntu, Mac (VNC) and Mac (agent) sessions work. Mac (agent): picture and input for ten
+  minutes; compare the stutter of large screen changes with the previous version (video
+  passes one more process).
+- The same with the installed Tailscale running.
+- Start again: no login, and the gateway page opens after a few seconds.
+- Expire the node's key in the admin console while the app is open: the login page appears,
+  its button becomes active within about 20 seconds, and the gateway opens after the login.
+- Sleep and wake, and a change of network: the page recovers.
+- Quit the app: no `gome-remote-tsnet` process is left. Updating to a later version works.
+- Windows: no console window appears, and a loopback ICE connection to the Mac (agent) works
+  (so far measured on Linux only).
+- Mac: the Local Network prompt appears with its text, and the signed app passes
+  `codesign --verify --deep --strict` with the helper in `Contents/Resources`.

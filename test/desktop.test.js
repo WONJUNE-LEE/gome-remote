@@ -204,6 +204,7 @@ async function desktop(
           setPermissionCheckHandler(handler) {
             permissions.check = handler;
           },
+          setProxy: async () => {},
         },
       });
     }
@@ -231,6 +232,7 @@ async function desktop(
       whenReady: async () => {},
       getPath: () => userData,
       isPackaged: packaged,
+      requestSingleInstanceLock: () => true,
       getVersion: () => version,
       on() {},
       quit: () => lifecycle.push(["quit"]),
@@ -275,6 +277,21 @@ async function desktop(
     },
   };
   const autoUpdater = updater ?? fakeAutoUpdater();
+  // The app's Tailscale node, signed in and running as soon as it is started.
+  const tailnet = {
+    proxyFor: () => ({}),
+    createTailnet: ({ onState }) => {
+      let node = { state: "Starting", authUrl: "", proxyPort: 0, error: "" };
+      return {
+        state: () => node,
+        open() {
+          if (node.state === "Running") return;
+          node = { ...node, state: "Running", proxyPort: 1 };
+          onState(node);
+        },
+      };
+    },
+  };
   vm.runInNewContext(source, {
     require: (name) =>
       name === "electron"
@@ -283,14 +300,16 @@ async function desktop(
           ? updaterModule
             ? updaterModule()
             : { autoUpdater }
-          : name.startsWith("./")
-            ? require(join(desktopDir, name))
-            : require(name),
+          : name === "./tailnet.cjs"
+            ? tailnet
+            : name.startsWith("./")
+              ? require(join(desktopDir, name))
+              : require(name),
     __dirname: desktopDir,
     URL,
     console: { ...console, error: (...args) => logs.push(args.join(" ")) },
     Promise,
-    process: { argv, platform },
+    process: { argv, platform, resourcesPath: "/resources" },
     // Timers are recorded, never run, so the test decides when the guard fires.
     setTimeout: (callback, ms) => {
       const id = timers.size + 1;
@@ -1155,6 +1174,7 @@ function setupPageRuns(pageUrl, setup) {
     "title",
     "current",
     "retry",
+    "login",
     "form",
     "address",
     "error",
@@ -1170,7 +1190,10 @@ function setupPageRuns(pageUrl, setup) {
   vm.runInNewContext(setupScript, {
     document: { getElementById: (id) => elements[id] },
     location: new URL(pageUrl),
-    window: { desktopSetup: setup },
+    // The node is running, so it has nothing to say on this page.
+    window: {
+      desktopSetup: { node: async () => null, onNode() {}, ...setup },
+    },
     URLSearchParams,
     String,
   });
@@ -1606,9 +1629,10 @@ test("showing the address page while windowed does not touch fullscreen", async 
 const goodPage = {
   page: SETUP,
   title: "Gome Remote",
-  bridgeVersion: 5,
+  bridgeVersion: 6,
   read: "function",
   keyLock: "function",
+  relay: "function",
   setup: "function",
 };
 test("--smoke-test shows only the address page, never the saved gateway, and quits with success", async (t) => {
@@ -1630,6 +1654,7 @@ test("--smoke-test exits 1 when the page or the bridge is not what the app promi
     { ...goodPage, bridgeVersion: 2 },
     { ...goodPage, bridgeVersion: 3 },
     { ...goodPage, bridgeVersion: 4 },
+    { ...goodPage, bridgeVersion: 5 },
     { ...goodPage, read: "undefined" },
     { ...goodPage, keyLock: "undefined" },
     { ...goodPage, bridgeVersion: undefined },
