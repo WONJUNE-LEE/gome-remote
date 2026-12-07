@@ -49,6 +49,7 @@ interface ViewerState {
 // readClipboard and writeClipboard: text only, answered only while the window has focus.
 // Version 5 adds the updater (updateState, checkUpdate, restartUpdate, onUpdateReady); the
 // viewer state then also sets the colours of the Windows and Linux caption buttons.
+// Version 6 adds mediaRelay: the app reaches the tailnet through a node of its own.
 type ClipboardRead =
   | { ok: true; text: string; concealed: boolean }
   | { ok: false; reason: "unfocused" | "failed" };
@@ -82,6 +83,9 @@ interface DesktopBridge extends NativeBridge {
   checkUpdate?(): Promise<void>;
   restartUpdate?(): Promise<void>;
   onUpdateReady?(callback: (version: string) => void): () => void;
+  // Version 6: a loopback UDP port that leads to a tailnet address, or null when the
+  // gateway is not reached through the app's own node.
+  mediaRelay?(address: string, port: number): Promise<number | null>;
 }
 // `supported`: the app has an updater (packaged); `ready`: the downloaded version waiting
 // for a restart, or "".

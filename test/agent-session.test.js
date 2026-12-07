@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { agentHarness } from "./helpers/agent-harness.js";
+import { loadTs } from "./helpers/load-ts.js";
 
 const plain = (value) => JSON.parse(JSON.stringify(value));
 
@@ -29,6 +30,45 @@ test("the page offers a receive-only H.264 video with RTX preferred-kept, and an
   await started;
   assert.deepEqual(h.deps.offers, ["v=0\r\no=offer"]);
   assert.deepEqual(plain(pc.remote), { type: "answer", sdp: "v=0\r\nanswer" });
+});
+
+test("the relay takes over the answer's UDP host candidate and leaves everything else alone", async () => {
+  const { relayedAnswer } = await loadTs(
+    "agent.ts",
+    {},
+    { "./agent-input": await loadTs("agent-input.ts") },
+  );
+  const answer = (candidate) =>
+    `v=0\r\nc=IN IP4 0.0.0.0\r\na=candidate:${candidate}\r\na=end-of-candidates\r\n`;
+  const host = "7 1 udp 2130706175 100.64.0.10 50123 typ host ufrag abc";
+  const host6 = "7 1 UDP 2130706175 fd7a:115c:a1e0::1234 50123 typ host";
+  const asked = [];
+  const relay = async (...target) => {
+    asked.push(target);
+    return 40001;
+  };
+  assert.equal(
+    await relayedAnswer(answer(host), relay),
+    answer("7 1 udp 2130706175 127.0.0.1 40001 typ host ufrag abc"),
+  );
+  assert.equal(
+    await relayedAnswer(answer(host6), relay),
+    answer("7 1 UDP 2130706175 127.0.0.1 40001 typ host"),
+  );
+  assert.deepEqual(asked, [
+    ["100.64.0.10", 50123],
+    ["fd7a:115c:a1e0::1234", 50123],
+  ]);
+  // The gateway is not on the app's node: the answer stays as it is.
+  assert.equal(
+    await relayedAnswer(answer(host), async () => null),
+    answer(host),
+  );
+  const tcp = answer(
+    "7 1 tcp 2130706175 100.64.0.10 9 typ host tcptype active",
+  );
+  assert.equal(await relayedAnswer(tcp, relay), tcp);
+  assert.equal(asked.length, 2);
 });
 
 test("the offer waits for candidate gathering, but never longer than 1.5 seconds", async () => {

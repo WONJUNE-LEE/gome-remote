@@ -19,6 +19,10 @@ jobs:
         with:
           node-version: "24"
           cache: npm
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tsnet/go.mod
+          cache-dependency-path: tsnet/go.sum
       - run: npm ci
       - run: npm test
       - run: npm run check

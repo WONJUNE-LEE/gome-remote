@@ -29,6 +29,20 @@ function signMac(
     context.appOutDir,
     `${context.packager.appInfo.productFilename}.app`,
   );
+  // --deep leaves programs in Contents/Resources alone, so the Tailscale helper is signed
+  // by itself first; the app's signature then seals it.
+  run(
+    "codesign",
+    [
+      "--force",
+      "--sign",
+      identity,
+      "--keychain",
+      keychain,
+      path.join(app, "Contents", "Resources", "gome-remote-tsnet"),
+    ],
+    { stdio: "inherit" },
+  );
   // --deep signs the nested helpers and frameworks first and the app last; the strict
   // verification right after fails the build if anything inside is left unsigned or altered.
   run(

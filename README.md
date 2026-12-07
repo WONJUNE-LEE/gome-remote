@@ -25,7 +25,9 @@ used and a locked Mac can be unlocked through the agent.
   streams the screen as H.264 video straight to your device; a second row, **Mac (VNC)**,
   keeps the older route through Apple's Screen Sharing for unlocking the Mac, for
   allowing macOS permissions, and as a way back.
-- **The app itself asks for nothing but the server address,** once, the first time.
+- **The app itself asks for the server address and a Tailscale login,** once per device.
+  The login opens in your browser; Tailscale asks for it again when the device's key expires
+  (by default every 180 days).
 
 What the machines need before their own login screen is stored on the gateway server by
 its owner and injected by the gateway: the Ubuntu system Remote Login user name and
@@ -36,7 +38,8 @@ sends a password or a token: the gateway decides from your Tailscale login.
 ## How it works
 
 ```text
-Windows/Mac app (a thin window) or browser
+Windows/Mac/Linux app (a thin window with its own Tailscale node, gome-remote-<computer>)
+or a browser on a device that runs Tailscale
   -> Tailscale HTTPS (Serve adds the Tailscale-User-Login header)
   -> gateway on a unix socket  (checks login and Origin, serves the UI, issues tickets)
   -> guacd on 127.0.0.1:4822   (Apache Guacamole, read-only container)
@@ -46,6 +49,10 @@ Windows/Mac app (a thin window) or browser
 Mac (agent): the gateway only relays the connection set-up
   page --offer--> gateway --token--> agent on the Mac (<mac tailnet ip>:18471)
   page <== H.264 video and input, WebRTC over the tailnet, directly ==> agent
+
+Inside the app: the window reaches the tailnet through a helper process (gome-remote-tsnet)
+  gateway page  -> HTTP proxy on 127.0.0.1 (only to the gateway) -> tailnet
+  Mac's video   -> UDP port on 127.0.0.1 (only to the Mac)       -> tailnet
 ```
 
 - The gateway listens only on a unix socket inside a 0700 directory. Only Tailscale Serve
@@ -56,6 +63,11 @@ Mac (agent): the gateway only relays the connection set-up
 - The Mac agent accepts HTTP only from the gateway's tailnet address and only with the
   gateway's token; the video and the input then travel between your device and the Mac
   directly, encrypted (DTLS-SRTP), and never pass through the gateway.
+- The app does not need the Tailscale installed on the device and uses its own node whether
+  that one runs or not (an address the node does not know is dialled through the device's
+  normal network). The node belongs to the person who signed in, keeps its key in the app's
+  data directory and stops with the app. Known limit: while the app runs, other programs on the same device can reach
+  the gateway through the app's loopback proxy, as they can with an installed Tailscale.
 - The desktop is shown inside the app. Nothing opens another remote desktop client.
 - The gateway and `guacd` decrypt desktop traffic and keyboard input. Run them on a machine
   you trust. Anyone who can run code as the gateway's user can read the credentials file
@@ -63,7 +75,8 @@ Mac (agent): the gateway only relays the connection set-up
   The Mac credential is the macOS account's own name and password, so a compromised
   gateway exposes more than a screen-sharing-only password would. Every device that passes
   the login check can open the Mac screen without typing a password, so remove a lost
-  device from Tailscale.
+  device from Tailscale: both the device itself and the app's own node, which is listed
+  separately as `gome-remote-<computer>`.
 
 ## Install the gateway (Ubuntu server)
 
@@ -289,8 +302,10 @@ self-signed certificate on loopback. It is a per-target choice, never global.
 Download the installer for your system from the
 [latest GitHub Release](https://github.com/WONJUNE-LEE/gome-remote/releases/latest): the
 Windows `.exe`, the Mac `.dmg` or the Linux `.AppImage`. You can also build them
-yourself (`npm run dist -- --win`, `--mac`, `--linux` on the matching OS; artifacts land in
-`release/`).
+yourself (`npm run dist -- --win`, `--mac`, `--linux` on the matching OS, with Go installed;
+artifacts land in `release/`).
+
+The device does not need Tailscale: the app brings its own node.
 
 The first install is manual, and neither build is signed by Microsoft or Apple, so confirm
 the first-launch prompt (do not disable Gatekeeper or SmartScreen globally):
@@ -312,12 +327,22 @@ Errors in the background check are only logged. A development run (`npm start`) 
 updates itself.
 
 On first launch the app asks for the server address, for example
-`your-server.your-tailnet.ts.net:8450`, and then shows the gateway's own page. Change
-it later from **서버 주소 바꾸기** in the settings menu (on the Mac also in the 원격 menu). If the gateway cannot be
+`your-server.your-tailnet.ts.net:8450`. Then it says **Tailscale 로그인이 필요합니다**:
+choose **브라우저에서 로그인** and sign in with an account the gateway allows. The gateway's
+own page opens by itself after that. This is needed once per device, and again when
+Tailscale expires the device's key (the app then shows the same page). Signed in with the
+wrong account? **다른 Tailscale 계정으로 로그인** on the address page signs the app's node out
+and asks again. If your tailnet
+approves devices by hand, approve `gome-remote-<computer>` in the Tailscale admin console.
+On a Mac, allow the **Local Network** prompt: it lets the node connect directly to machines
+on the same network instead of through a relay. Starting the app a second time brings the
+open window to the front. Change the
+address later from **서버 주소 바꾸기** in the settings menu (on the Mac also in the 원격 menu). If the gateway cannot be
 reached the app shows the address page again. On first launch the app deletes the `vault.enc`
 that 0.1.x versions left in its data directory.
 
-Open the same address in a browser for the identical screen.
+Open the same address in a browser for the identical screen. A browser has no node of its
+own, so that device must run Tailscale.
 
 ## Using it
 
@@ -463,14 +488,23 @@ npm ci
 npm test          # unit and integration tests
 npm run check     # TypeScript
 npm run build     # UI into dist/
+npm run build:tsnet   # the app's Tailscale helper into tsnet/bin (needs Go)
 npm start         # the desktop app (Electron)
 ```
 
+The helper's source is in `tsnet/` (`go vet ./...` there). `GO=/path/to/go`
+names a Go that is not on `PATH`. The app does not start the helper for a gateway on
+`http://127.0.0.1`.
+
 CI also starts the real Electron on the local address page (`electron . --smoke-test`,
-Linux runner) and fails unless the page and the bridge, version 4, are as expected. The
+Linux runner) and fails unless the page and the bridge, version 6, are as expected. The
 updater is off in that run.
 
 ### Releasing the desktop app
+
+An app with bridge version 6 (its own Tailscale node) needs a gateway page that knows
+`mediaRelay`, or the Mac (agent) does not connect. Update the gateway first, then release
+the app. Older apps and browsers keep working with the new page.
 
 1. Raise `version` in `package.json` (and `package-lock.json`; `npm version X.Y.Z --no-git-tag-version`
    does both) and merge it to `main`.

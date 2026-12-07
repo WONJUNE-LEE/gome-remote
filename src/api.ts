@@ -155,6 +155,13 @@ export const api = {
   // Relays the page's WebRTC offer to the Mac agent through the gateway.
   agentSession: (input: ConnectInput & { sdp: string }) =>
     request<{ sdp: string }>("/api/agent-sessions", input),
+  // Set in an app with its own Tailscale node (bridge version 6); browsers and older apps
+  // reach the Mac agent's address themselves.
+  mediaRelay:
+    bridgeVersion >= 6
+      ? (address: string, port: number) =>
+          window.desktop!.mediaRelay!(address, port)
+      : undefined,
   fullscreen: (enabled: boolean) => native.fullscreen(enabled),
   fullscreenState: () => native.fullscreenState(),
   onFullscreenChange: (callback: (enabled: boolean) => void) =>

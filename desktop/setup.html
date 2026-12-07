@@ -125,6 +125,13 @@
         color: var(--accent-ink);
         font-weight: 600;
       }
+      #retry,
+      #login {
+        margin-bottom: 24px;
+      }
+      #logout {
+        margin-top: 24px;
+      }
       button:disabled {
         opacity: 0.5;
         cursor: default;
@@ -165,6 +172,9 @@
       <h1 id="title">서버 주소</h1>
       <p id="current" hidden></p>
       <button id="retry" class="primary" type="button" hidden>다시 시도</button>
+      <button id="login" class="primary" type="button" hidden>
+        브라우저에서 로그인
+      </button>
       <form id="form">
         <label for="address">서버 주소</label>
         <input
@@ -179,6 +189,9 @@
         <p id="error" role="alert"></p>
         <button id="save" class="primary" type="submit">열기</button>
       </form>
+      <button id="logout" type="button" hidden>
+        다른 Tailscale 계정으로 로그인
+      </button>
     </main>
     <script>
       const $ = (id) => document.getElementById(id);
@@ -196,20 +209,65 @@
         );
       const unreachable =
         new URLSearchParams(location.search).get("reason") === "unreachable";
-      setup
-        .current()
-        .then((address) => {
+      const show = (title, text) => {
+        $("title").textContent = title;
+        $("current").textContent = text;
+        $("current").hidden = false;
+      };
+      let saved = "";
+      // The way out of a wrong account: the gateway refuses it or is in another tailnet.
+      const showLogout = (node) => {
+        $("logout").hidden = !["Running", "NeedsMachineAuth"].includes(
+          node?.state,
+        );
+      };
+      // The app's Tailscale node is not ready. The main process opens the gateway as soon
+      // as it is, so a later "Running" means that the gateway is opening now.
+      const showNode = (node) => {
+        showLogout(node);
+        $("retry").hidden = true;
+        $("login").hidden = node.state !== "NeedsLogin";
+        $("login").disabled = !node.canLogin;
+        $("save").className = $("login").hidden ? "primary" : "";
+        if (node.state === "NeedsLogin")
+          show(
+            "Tailscale 로그인이 필요합니다",
+            "이 PC에서 처음 한 번, 그 뒤에는 로그인이 만료되었을 때만 하면 됩니다.",
+          );
+        else if (node.state === "NeedsMachineAuth")
+          show(
+            "Tailscale 승인이 필요합니다",
+            "Tailscale 관리자가 이 기기를 승인하면 바로 연결됩니다.",
+          );
+        else if (node.state === "Error")
+          show("Tailscale을 시작할 수 없습니다", node.error);
+        else show("연결 중", saved);
+      };
+      Promise.all([setup.current(), setup.node()])
+        .then(([address, node]) => {
+          saved = address;
           $("address").value = address;
-          if (unreachable && address) {
-            $("title").textContent = "서버에 연결할 수 없습니다";
-            $("current").textContent = address;
-            $("current").hidden = false;
+          showLogout(node);
+          if (node && node.state !== "Running") showNode(node);
+          else if (unreachable && address) {
+            show("서버에 연결할 수 없습니다", address);
             $("retry").hidden = false;
           }
+          setup.onNode(showNode);
         })
         .catch((error) => {
           $("error").textContent = readable(error);
         });
+      $("login").onclick = () => {
+        setup.login().catch((error) => {
+          $("error").textContent = readable(error);
+        });
+      };
+      $("logout").onclick = () => {
+        setup.logout().catch((error) => {
+          $("error").textContent = readable(error);
+        });
+      };
       $("retry").onclick = () => {
         setup.retry().catch((error) => {
           $("error").textContent = readable(error);

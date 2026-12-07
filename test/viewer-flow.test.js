@@ -29,15 +29,19 @@ const response = (status, body) => ({
   },
 });
 
-test("a refused login and everything else map to their own screens; the address button follows the app mode", () => {
-  for (const appMode of [false, true]) {
-    assert.deepEqual(plain(errorScreen("forbidden", appMode)), {
+test("a refused login and everything else map to their own screens; the address button follows the app mode, and the app's own node on a refused login", () => {
+  for (const [appMode, ownNode] of [
+    [false, false],
+    [true, false],
+    [true, true],
+  ]) {
+    assert.deepEqual(plain(errorScreen("forbidden", appMode, ownNode)), {
       screen: "forbidden",
       title: FORBIDDEN,
-      showAddressButton: false,
+      showAddressButton: ownNode,
     });
     for (const kind of ["unreachable", "failed", undefined, "anything"])
-      assert.deepEqual(plain(errorScreen(kind, appMode)), {
+      assert.deepEqual(plain(errorScreen(kind, appMode, ownNode)), {
         screen: "unreachable",
         title: UNREACHABLE,
         showAddressButton: appMode,

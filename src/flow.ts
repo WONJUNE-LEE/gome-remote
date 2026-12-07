@@ -8,18 +8,21 @@ export interface ErrorScreen {
 }
 
 // `kind` is ApiError.kind, or undefined for anything that is not an ApiError. Every
-// failure that is not a refused login is shown as "unreachable".
+// failure that is not a refused login is shown as "unreachable". `ownNode`: the app has its
+// own Tailscale node, whose account is changed on the address page.
 export function errorScreen(
   kind: string | undefined,
   appMode: boolean,
+  ownNode: boolean,
 ): ErrorScreen {
   if (kind === "forbidden")
     return {
       screen: "forbidden",
       title: "이 기기의 Tailscale 계정으로는 쓸 수 없습니다",
-      // The address is not the cause of a refused login. "다시 시도" stays: the owner
-      // may switch the Tailscale account on this device and try again.
-      showAddressButton: false,
+      // The account is the cause, not the address: only an app with its own node has
+      // something to change on the address page. Elsewhere the owner switches the
+      // Tailscale account on the device and chooses "다시 시도".
+      showAddressButton: ownNode,
     };
   return {
     screen: "unreachable",
