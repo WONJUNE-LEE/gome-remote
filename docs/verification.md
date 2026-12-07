@@ -561,14 +561,25 @@ replaced during the restart); what only the Mac shows is below, at an hour the o
   (P4) no longer end a session by themselves: record the `restarting` line and any `giving up` line
   in each case.
 
-## Pending: the app's own Tailscale node (not yet run on real devices)
+## The app's own Tailscale node (Windows and Mac apps pending)
 
-Checked on Linux against Tailscale's test control server, not against a real tailnet: first
-login, the gateway opening by itself, an expired key leading back to the login page, a switch
-to another account, a killed helper being restarted, and the helper ending with the app (SIGKILL included).
+Checked on Linux against Tailscale's test control server: first login, the gateway opening by
+itself, an expired key leading back to the login page, a switch to another account, a killed
+helper being restarted, and the helper ending with the app (SIGKILL included).
 
-On each of Windows, Mac and Linux, with the installed Tailscale stopped and the gateway
-already updated:
+Checked on Linux against the real gateway and the real Mac on 2026-12-07, with the installed
+Tailscale running and the new page served to the app by the test driver:
+
+- 20 starts in a row reached the device list, in 3.0 to 3.3 s.
+- Mac (VNC) and Mac (agent) pictures came through the app's node (no input was sent).
+- Mac (agent), through the node against through the installed Tailscale. At 2560x1440 (about
+  20 Mbps), 6 sessions of 20 s each way: no packet lost either way. At 3840x2160 with an
+  animated screen (about 35 Mbps) on an idle computer, 6 alternating sessions of 45 s each way:
+  598 packets lost and no freeze through the node, 1303 lost and 2 freezes through the
+  installed Tailscale. The loss at 4K is therefore not the relay's.
+
+Still to do on each of Windows, Mac and Linux, with the installed Tailscale stopped and the
+gateway already updated:
 
 - First start: address, **브라우저에서 로그인**, and the gateway page opens by itself. The node
   is listed as `gome-remote-<computer>`, without a tag, and the gateway sees the right login.
@@ -576,11 +587,8 @@ already updated:
   minutes; compare the stutter of large screen changes with the previous version (video
   passes one more process).
 - The same with the installed Tailscale running.
-- Start again, 20 times: no login, and the gateway page opens every time after a few seconds,
-  never the unreachable page.
-- Mac (agent) at 3840x2160 for several 20 s sessions on an otherwise idle computer: packet loss
-  as low as with a direct connection. (On a test network the relay lost nothing on an idle
-  computer, and up to 1.5 % while every core was busy.)
+- Start again a few times: no login, and the gateway page opens every time after a few
+  seconds, never the unreachable page.
 - Expire the node's key in the admin console while the app is open: the login page appears,
   its button becomes active within about 20 seconds, and the gateway opens after the login.
 - Account switch: sign in with an account the gateway does not allow, choose **Tailscale 계정

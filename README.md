@@ -65,10 +65,8 @@ Inside the app: the window reaches the tailnet through a helper process (gome-re
   directly, encrypted (DTLS-SRTP), and never pass through the gateway.
 - The app never uses the Tailscale installed on the device, whether it runs or not. Its node
   belongs to the person who signed in, keeps its key in the app's data directory and stops
-  with the app. Known limits: while the app runs, other programs on the same device can reach
-  the gateway through the app's loopback proxy, as they can with an installed Tailscale. And
-  while other programs keep every CPU core busy, a 4K Mac (agent) picture can stutter,
-  because its video passes through the app's helper process.
+  with the app. Known limit: while the app runs, other programs on the same device can reach
+  the gateway through the app's loopback proxy, as they can with an installed Tailscale.
 - The desktop is shown inside the app. Nothing opens another remote desktop client.
 - The gateway and `guacd` decrypt desktop traffic and keyboard input. Run them on a machine
   you trust. Anyone who can run code as the gateway's user can read the credentials file
