@@ -891,6 +891,11 @@ test("a gateway that cannot be reached lands on a page where the address can be 
   assert.equal(f.loads.length, before + 1);
 });
 
+test("the Mac menu has the Edit menu, so Command+V pastes into the app's text fields", async (t) => {
+  const f = await desktop({ platform: "darwin" }, t);
+  assert.ok(f.menu.template.some((item) => item.role === "editMenu"));
+});
+
 test("the Mac Remote menu offers 서버 주소 바꾸기 at all times", async (t) => {
   const f = await desktop({ platform: "darwin" }, t);
   const item = f.menu.getMenuItemById("change-server");
