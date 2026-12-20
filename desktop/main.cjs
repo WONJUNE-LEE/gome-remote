@@ -174,6 +174,11 @@ function buildMenu() {
   });
   return Menu.buildFromTemplate([
     { role: "appMenu" },
+    // On macOS the text fields' Command+C, V, X, A and Z exist only as Edit menu items:
+    // without this menu nothing can be pasted into the server address or the device
+    // forms. The remote view prevents the default of every key it sends, so these items
+    // never take a key away from the remote computer.
+    { role: "editMenu" },
     {
       label: "View",
       submenu: [
