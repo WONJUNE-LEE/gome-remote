@@ -1,7 +1,12 @@
 import Guacamole from "../vendor/guacamole.js";
 import { ApiError, api, appMode, autoResolution, bridgeVersion } from "./api";
 import { createAgentSession, type AgentSession } from "./agent";
-import { swapKeysym } from "./agent-input";
+import {
+  CAPS_LOCK_KEYSYM,
+  HANGUL_KEYSYM,
+  RIGHT_ALT_KEYSYM,
+  swapKeysym,
+} from "./agent-input";
 import { endText, startFailureReason } from "./agent-messages";
 import { localClipboardFor } from "./clipboard-local";
 import {
@@ -871,7 +876,8 @@ async function connect(input: ConnectInput) {
     // Only where there is a local clipboard to sync (the app with bridge 4 or later, or a
     // browser with navigator.clipboard).
     const local = localClipboardFor();
-    const swapKeys = selected?.platform === "mac" && !clientIsMac();
+    const toMac = selected?.platform === "mac";
+    const swapKeys = toMac && !clientIsMac();
     let thisSync: ClipboardSync | undefined;
     if (local) {
       thisSync = sync = createClipboardSync({
@@ -976,18 +982,41 @@ async function connect(input: ConnectInput) {
         // the paste decision failing must not lose the key
       }
     });
+    // A Mac's Caps Lock is its 한/영 key (Caps Lock으로 ABC 입력 소스 전환): on a computer
+    // that is not a Mac it is the Hangul key. Chromium on a Mac reports Caps Lock as one
+    // keydown when the lock turns on and one keyup when it turns off, and Guacamole drops
+    // that keyup, so the page reads both events itself: each is one press of the key.
+    const capsLockIsHangul = !toMac && clientIsMac();
+    if (capsLockIsHangul)
+      for (const type of ["keydown", "keyup"])
+        surface.addEventListener(type, (event: Event) => {
+          const { code, key } = event as KeyboardEvent;
+          if (code !== "CapsLock" && key !== "CapsLock") return;
+          gated(() => {
+            if (!flow.active) return;
+            connection.sendKeyEvent(1, RIGHT_ALT_KEYSYM);
+            connection.sendKeyEvent(0, RIGHT_ALT_KEYSYM);
+          });
+        });
+    // What the remote computer receives for a keysym; undefined sends nothing.
+    const remoteKeysym = (keysym: number) => {
+      if (toMac) return swapKeysym(keysym, swapKeys);
+      if (keysym === HANGUL_KEYSYM) return RIGHT_ALT_KEYSYM;
+      if (keysym === CAPS_LOCK_KEYSYM && capsLockIsHangul) return undefined;
+      return keysym;
+    };
     keyboard = new Guacamole.Keyboard(surface);
     keyboard.onkeydown = (keysym: number) => {
+      const sent = remoteKeysym(keysym);
       gated(() => {
-        if (flow.active)
-          connection.sendKeyEvent(1, swapKeysym(keysym, swapKeys));
+        if (flow.active && sent !== undefined) connection.sendKeyEvent(1, sent);
       });
       return false;
     };
     keyboard.onkeyup = (keysym: number) => {
+      const sent = remoteKeysym(keysym);
       gated(() => {
-        if (flow.active)
-          connection.sendKeyEvent(0, swapKeysym(keysym, swapKeys));
+        if (flow.active && sent !== undefined) connection.sendKeyEvent(0, sent);
       });
     };
     surface.addEventListener("blur", releaseInput);

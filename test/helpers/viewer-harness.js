@@ -126,6 +126,8 @@ export async function viewer({
   windowFocused = true,
   // A browser's navigator.clipboard, for the page outside the app.
   browserClipboard,
+  // navigator.platform: a Mac client unless a test says otherwise.
+  clientPlatform = "MacIntel",
 } = {}) {
   const rig = realAgent ? await agentHarness() : undefined;
   const fetches = [];
@@ -203,9 +205,9 @@ export async function viewer({
       for (const release of clipboard.held.splice(0)) release();
     },
   };
-  // A Mac client, so the Alt/Windows swap for Mac targets stays off in these tests.
+  // A Mac client by default, so the Alt/Windows swap for Mac targets stays off in these tests.
   const navigator = {
-    platform: "MacIntel",
+    platform: clientPlatform,
     ...(browserClipboard ? { clipboard: browserClipboard } : {}),
     ...(keyboardLock === "absent"
       ? {}
