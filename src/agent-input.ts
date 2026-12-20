@@ -119,6 +119,13 @@ export function swapKeysym(keysym: number, swap: boolean): number {
   return (swap && KEYSYM_SWAP[keysym]) || keysym;
 }
 
+// The 한/영 key on a computer that is not a Mac (Ubuntu over RDP). guacd has no scancode
+// for the Hangul keysym and drops it, so it is sent as Right Alt, which the Korean
+// 101/104-key layout (xkb kr(kr104), the layout of ibus-hangul) makes the Hangul key.
+export const HANGUL_KEYSYM = 0xff31;
+export const RIGHT_ALT_KEYSYM = 0xffea;
+export const CAPS_LOCK_KEYSYM = 0xffe5;
+
 // The agent refuses a data channel message over 8 KiB; stay a little under it.
 export const MAX_TEXT_MESSAGE_BYTES = 8000;
 // `{"type":"text","s":""}`: what a text message costs with nothing in it.

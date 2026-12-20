@@ -367,6 +367,11 @@ own, so that device must run Tailscale.
   the list, with a short message at the bottom ("<name> 연결을 끊었습니다") and a 다시 연결
   button that opens the same machine again. It goes away after about 6 seconds or when
   another connection starts. Only one machine is connected at a time.
+- 한/영 on Ubuntu (RDP): from a Mac, Caps Lock (the Korean Mac's 한/영 key) switches the
+  Ubuntu input mode and is no longer sent as Caps Lock; from Windows, the 한/영 key does.
+  Both reach Ubuntu as Right Alt, the Hangul key of the Korean 101/104-key layout
+  (`kr(kr104)`, the layout ibus-hangul uses), because guacd drops the Hangul keysym.
+  Shift+Space also switches (ibus-hangul's default).
 - One pointer is drawn over a connected desktop: the remote cursor on the Guacamole paths (RDP
   and VNC), and your own device's pointer in a Mac (agent) session, whose picture has no cursor in it.
 - Resolution (Ubuntu, RDP) defaults to **자동 (창 크기)**: the remote desktop follows the window
