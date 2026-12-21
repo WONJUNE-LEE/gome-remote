@@ -129,9 +129,9 @@ test("the list renders the agent words and disables the tiles that cannot open",
   });
   const words = v
     .rows()
-    .map((row) => row.querySelector(".device-word").textContent);
+    .map((row) => row.querySelector(".device-note").textContent);
   assert.deepEqual(words, [
-    "켜짐",
+    "Mac · Gome 에이전트", // it is on and was never opened here
     "권한 필요",
     "잠김",
     "오프라인",
@@ -167,11 +167,11 @@ test("clicking a Mac tile relays an offer to /api/agent-sessions with the window
 
 test("the resolution picker is available for a Mac agent, and not for a VNC Mac", async () => {
   const agentView = await opened();
-  assert.equal(agentView.el("resolution").disabled, false);
+  assert.equal(agentView.el("resolution-field").hidden, false);
   const vncView = await viewer({ appMode: true, targets: [vnc] });
   vncView.tiles()[0].click();
   await vncView.settle();
-  assert.equal(vncView.el("resolution").disabled, true);
+  assert.equal(vncView.el("resolution-field").hidden, true);
   assert.equal(vncView.clients.length, 1, "VNC still goes through Guacamole");
   assert.equal(vncView.agents.length, 0);
 });
@@ -552,7 +552,7 @@ test("a Guacamole session takes the lock when it connects", async () => {
     ...WIN_APP,
     targets: [mac, vnc, linux],
   });
-  v.tiles()[2].click();
+  v.tiles()[1].click(); // the Mac and its VNC target are one device
   await v.settle();
   assert.deepEqual(lockCalls(v), ["", 0, 0]);
   v.clients[0].onstatechange(3);
