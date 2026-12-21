@@ -4,7 +4,7 @@
 //! these are new: a per-encoder frame sink, a settable bitrate, and a keyframe flag.
 use super::ffi::*;
 use crate::frame::EncodedFrame;
-use crate::http::LogLimiter;
+use crate::log_limit::LogLimiter;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -50,11 +50,9 @@ static ERROR_LOG: LazyLock<Mutex<LogLimiter>> = LazyLock::new(|| Mutex::new(LogL
 
 /// Error lines from the per-frame paths: at most one a second, counting what was held back.
 fn log_error(text: &str) {
-    let note = ERROR_LOG.lock().map(|mut limiter| limiter.note(Instant::now())).unwrap_or(None);
-    match note {
-        Some(0) => eprintln!("{text}"),
-        Some(held) => eprintln!("{text} (and {held} more since the last line)"),
-        None => {}
+    let line = ERROR_LOG.lock().ok().and_then(|mut limiter| limiter.line(Instant::now(), text));
+    if let Some(line) = line {
+        eprintln!("{line}");
     }
 }
 

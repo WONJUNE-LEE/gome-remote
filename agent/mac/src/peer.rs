@@ -4,7 +4,7 @@
 //! source addresses, bandwidth estimation, a 10 s idle close, and the release hook.
 use crate::bitrate::estimator_restart;
 use crate::frame::{EncodedFrame, FrameTarget};
-use crate::http::LogLimiter;
+use crate::log_limit::LogLimiter;
 use crate::protocol::NOTICE_REPLACED;
 use crate::silence::{Silence, RELEASE_AFTER};
 use crate::tailnet::{filter_offer_candidates, is_tailnet_ip};
@@ -262,15 +262,6 @@ fn prepare_offer(offer_sdp: &str) -> Result<SdpOffer> {
     SdpOffer::from_sdp_string(&filter_offer_candidates(offer_sdp)).map_err(|e| anyhow!("bad offer: {e:?}"))
 }
 
-/// A log line from a path that can fail per packet: at most one a second, with a count of
-/// what was held back.
-fn limited(limiter: &mut LogLimiter, now: Instant, text: &str) -> Option<String> {
-    match limiter.note(now)? {
-        0 => Some(text.to_string()),
-        held => Some(format!("{text} (and {held} more since the last line)")),
-    }
-}
-
 fn set_socket_buffers(socket: &UdpSocket, bytes: usize) {
     use std::os::fd::AsRawFd;
     let value = bytes as i32;
@@ -414,7 +405,7 @@ fn handle_estimate(estimator: &mut impl Estimator, hooks: &dyn PeerHooks, restar
     if let Some(restart) = estimator_restart(bps) {
         estimator.restart(restart);
         let note = format!("[peer] bandwidth estimate {bps} bps restarted at {restart}");
-        if let Some(line) = limited(restart_log, Instant::now(), &note) {
+        if let Some(line) = restart_log.line(Instant::now(), &note) {
             println!("{line}");
         }
     }
@@ -452,7 +443,7 @@ fn send_to_page(rtc: &mut Rtc, channel: Option<ChannelId>, text: &str, write_log
     let written = channel.and_then(|id| rtc.channel(id)).map(|mut c| c.write(false, text.as_bytes()));
     if !matches!(written, Some(Ok(true))) {
         let note = format!("[peer] data channel write failed ({} bytes)", text.len());
-        if let Some(line) = limited(write_log, Instant::now(), &note) {
+        if let Some(line) = write_log.line(Instant::now(), &note) {
             eprintln!("{line}");
         }
     }
@@ -493,9 +484,7 @@ fn run(
                 Output::Timeout(t) => break t,
                 Output::Transmit(t) => {
                     if let Err(e) = socket.send_to(&t.contents, t.destination) {
-                        if let Some(line) =
-                            limited(&mut send_log, Instant::now(), &format!("[peer] send_to error: {e}"))
-                        {
+                        if let Some(line) = send_log.line(Instant::now(), &format!("[peer] send_to error: {e}")) {
                             eprintln!("{line}");
                         }
                     }
@@ -571,9 +560,7 @@ fn run(
                     match writer.write(pt, Instant::now(), MediaTime::new(rtp, Frequency::NINETY_KHZ), frame.data) {
                         Ok(_) => sent_key |= key,
                         Err(e) => {
-                            if let Some(line) =
-                                limited(&mut write_log, Instant::now(), &format!("[peer] write error: {e:?}"))
-                            {
+                            if let Some(line) = write_log.line(Instant::now(), &format!("[peer] write error: {e:?}")) {
                                 eprintln!("{line}");
                             }
                         }
@@ -719,20 +706,6 @@ mod tests {
         let source: SocketAddr = "100.64.0.99:51000".parse().unwrap();
         on_datagram(&mut rtc, &mut last_rx, later, source, local, &[0x17; 40]).unwrap();
         assert_eq!(last_rx, t0, "junk is not the peer");
-    }
-
-    #[test]
-    fn a_failing_socket_logs_a_line_a_second_not_one_per_packet() {
-        let t0 = Instant::now();
-        let mut limiter = LogLimiter::default();
-        assert_eq!(limited(&mut limiter, t0, "[peer] send_to error: x").as_deref(), Some("[peer] send_to error: x"));
-        for i in 1..=50 {
-            assert_eq!(limited(&mut limiter, t0 + Duration::from_millis(i), "[peer] send_to error: x"), None);
-        }
-        assert_eq!(
-            limited(&mut limiter, t0 + Duration::from_secs(2), "[peer] send_to error: x").as_deref(),
-            Some("[peer] send_to error: x (and 50 more since the last line)")
-        );
     }
 
     #[test]

@@ -2,6 +2,7 @@
 //! `POST /v1/sessions`. `route` holds every decision and is tested without a socket;
 //! `serve` only moves bytes between tiny_http and `route`.
 use crate::auth::{Backoff, Guard, Reject, RequestMeta};
+use crate::log_limit::LogLimiter;
 use crate::size::{self, Size};
 use crate::status::{Gate, Status};
 use serde_json::{json, Value};
@@ -115,13 +116,9 @@ impl Router {
     fn log_refusal(&self, why: &str) {
         // The lock is let go before anything is printed: a slow stderr must not hold up the
         // other requests' refusals.
-        let note = relock(&self.refusal_log).note(Instant::now());
-        if let Some(suppressed) = note {
-            if suppressed == 0 {
-                eprintln!("[http] refused ({why})");
-            } else {
-                eprintln!("[http] refused ({why}); {suppressed} more refusals since the last line not logged");
-            }
+        let line = relock(&self.refusal_log).line(Instant::now(), &format!("[http] refused ({why})"));
+        if let Some(line) = line {
+            eprintln!("{line}");
         }
     }
 
@@ -163,32 +160,6 @@ impl Router {
             Err(SessionFailure::Internal(why)) => {
                 eprintln!("[http] session failed: {why}");
                 Reply::error(500, "session failed")
-            }
-        }
-    }
-}
-
-/// At most one log line per interval; the lines that were held back are counted so the
-/// next printed line can say how many.
-#[derive(Default)]
-pub struct LogLimiter {
-    last: Option<Instant>,
-    suppressed: u64,
-}
-impl LogLimiter {
-    pub const INTERVAL: Duration = Duration::from_secs(1);
-
-    /// `Some(n)`: print this line now (n lines were held back since the last one).
-    /// `None`: stay quiet.
-    pub fn note(&mut self, now: Instant) -> Option<u64> {
-        match self.last {
-            Some(last) if now.saturating_duration_since(last) < Self::INTERVAL => {
-                self.suppressed += 1;
-                None
-            }
-            _ => {
-                self.last = Some(now);
-                Some(std::mem::take(&mut self.suppressed))
             }
         }
     }
@@ -484,19 +455,5 @@ mod tests {
         drop(held);
         assert_eq!(slots.in_flight(), 0);
         assert!(slots.try_acquire(MAX_IN_FLIGHT).is_some());
-    }
-
-    #[test]
-    fn refusal_log_lines_are_limited_to_one_per_second_and_count_the_rest() {
-        let mut limiter = LogLimiter::default();
-        let t0 = Instant::now();
-        assert_eq!(limiter.note(t0), Some(0), "the first refusal is logged");
-        for i in 1..=50 {
-            assert_eq!(limiter.note(t0 + Duration::from_millis(i)), None);
-        }
-        assert_eq!(limiter.note(t0 + Duration::from_millis(999)), None);
-        assert_eq!(limiter.note(t0 + LogLimiter::INTERVAL), Some(51), "the held-back lines are counted");
-        assert_eq!(limiter.note(t0 + LogLimiter::INTERVAL + Duration::from_millis(10)), None);
-        assert_eq!(limiter.note(t0 + LogLimiter::INTERVAL * 3), Some(1));
     }
 }
