@@ -46,8 +46,6 @@ pub struct CGRect {
 }
 
 pub const kCFNumberSInt32Type: isize = 3;
-pub const kCFNumberSInt64Type: isize = 4;
-pub const kCFNumberFloat64Type: isize = 6;
 
 #[link(name = "CoreFoundation", kind = "framework")]
 extern "C" {
@@ -55,7 +53,6 @@ extern "C" {
     pub static kCFBooleanFalse: CFTypeRef;
     pub static kCFTypeDictionaryKeyCallBacks: c_void;
     pub static kCFTypeDictionaryValueCallBacks: c_void;
-    pub static kCFTypeArrayCallBacks: c_void;
     pub fn CFRelease(cf: CFTypeRef);
     pub fn CFRetain(cf: CFTypeRef) -> CFTypeRef;
     pub fn CFNumberCreate(alloc: CFTypeRef, ty: isize, value: *const c_void) -> CFTypeRef;
@@ -69,7 +66,6 @@ extern "C" {
         val_cb: *const c_void,
     ) -> CFTypeRef;
     pub fn CFDictionaryGetValue(d: CFTypeRef, key: CFTypeRef) -> CFTypeRef;
-    pub fn CFArrayCreate(alloc: CFTypeRef, values: *const CFTypeRef, n: isize, cb: *const c_void) -> CFTypeRef;
     pub fn CFArrayGetCount(a: CFTypeRef) -> isize;
     pub fn CFArrayGetValueAtIndex(a: CFTypeRef, i: isize) -> CFTypeRef;
     pub fn CFRunLoopRun();
@@ -79,9 +75,6 @@ extern "C" {
 extern "C" {
     pub static kCMSampleAttachmentKey_NotSync: CFTypeRef;
     pub fn CMSampleBufferGetImageBuffer(sb: CMSampleBufferRef) -> CVPixelBufferRef;
-    pub fn CMSampleBufferGetPresentationTimeStamp(sb: CMSampleBufferRef) -> CMTime;
-    pub fn CMClockGetHostTimeClock() -> CFTypeRef;
-    pub fn CMClockGetTime(clock: CFTypeRef) -> CMTime;
     pub fn CMSampleBufferGetDataBuffer(sb: CMSampleBufferRef) -> CFTypeRef;
     pub fn CMSampleBufferGetFormatDescription(sb: CMSampleBufferRef) -> CFTypeRef;
     pub fn CMSampleBufferGetSampleAttachmentsArray(sb: CMSampleBufferRef, create: u8) -> CFTypeRef;
@@ -120,10 +113,8 @@ extern "C" {
     ) -> i32;
     pub fn CVPixelBufferLockBaseAddress(pb: CVPixelBufferRef, flags: u64) -> i32;
     pub fn CVPixelBufferUnlockBaseAddress(pb: CVPixelBufferRef, flags: u64) -> i32;
-    pub fn CVPixelBufferGetBaseAddress(pb: CVPixelBufferRef) -> *mut u8;
     pub fn CVPixelBufferGetBaseAddressOfPlane(pb: CVPixelBufferRef, plane: usize) -> *mut u8;
     pub fn CVPixelBufferGetBytesPerRowOfPlane(pb: CVPixelBufferRef, plane: usize) -> usize;
-    pub fn CVPixelBufferGetBytesPerRow(pb: CVPixelBufferRef) -> usize;
     pub fn CVPixelBufferGetWidth(pb: CVPixelBufferRef) -> usize;
     pub fn CVPixelBufferGetHeight(pb: CVPixelBufferRef) -> usize;
     pub fn CVPixelBufferGetPixelFormatType(pb: CVPixelBufferRef) -> u32;
@@ -145,19 +136,13 @@ extern "C" {
     pub static kVTCompressionPropertyKey_AllowFrameReordering: CFTypeRef;
     pub static kVTCompressionPropertyKey_ProfileLevel: CFTypeRef;
     pub static kVTCompressionPropertyKey_AverageBitRate: CFTypeRef;
-    pub static kVTCompressionPropertyKey_DataRateLimits: CFTypeRef;
     pub static kVTCompressionPropertyKey_ExpectedFrameRate: CFTypeRef;
     pub static kVTCompressionPropertyKey_MaxKeyFrameInterval: CFTypeRef;
-    pub static kVTCompressionPropertyKey_MaxKeyFrameIntervalDuration: CFTypeRef;
     pub static kVTCompressionPropertyKey_MaxFrameDelayCount: CFTypeRef;
     pub static kVTCompressionPropertyKey_PrioritizeEncodingSpeedOverQuality: CFTypeRef;
     pub static kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder: CFTypeRef;
     pub static kVTProfileLevel_H264_ConstrainedBaseline_AutoLevel: CFTypeRef;
-    pub static kVTProfileLevel_H264_Baseline_AutoLevel: CFTypeRef;
-    pub static kVTProfileLevel_H264_Main_AutoLevel: CFTypeRef;
-    pub static kVTProfileLevel_H264_High_AutoLevel: CFTypeRef;
     pub static kVTVideoEncoderSpecification_EnableHardwareAcceleratedVideoEncoder: CFTypeRef;
-    pub static kVTVideoEncoderSpecification_RequireHardwareAcceleratedVideoEncoder: CFTypeRef;
     pub static kVTVideoEncoderSpecification_EnableLowLatencyRateControl: CFTypeRef;
     pub static kVTEncodeFrameOptionKey_ForceKeyFrame: CFTypeRef;
 
@@ -221,9 +206,6 @@ impl Drop for Cf {
 pub fn cf_i32(v: i32) -> Cf {
     Cf(unsafe { CFNumberCreate(std::ptr::null(), kCFNumberSInt32Type, &v as *const i32 as *const c_void) })
 }
-pub fn cf_f64(v: f64) -> Cf {
-    Cf(unsafe { CFNumberCreate(std::ptr::null(), kCFNumberFloat64Type, &v as *const f64 as *const c_void) })
-}
 pub fn cf_dict(pairs: &[(CFTypeRef, CFTypeRef)]) -> Cf {
     let keys: Vec<CFTypeRef> = pairs.iter().map(|p| p.0).collect();
     let vals: Vec<CFTypeRef> = pairs.iter().map(|p| p.1).collect();
@@ -236,11 +218,6 @@ pub fn cf_dict(pairs: &[(CFTypeRef, CFTypeRef)]) -> Cf {
             &kCFTypeDictionaryKeyCallBacks as *const c_void,
             &kCFTypeDictionaryValueCallBacks as *const c_void,
         )
-    })
-}
-pub fn cf_array(vals: &[CFTypeRef]) -> Cf {
-    Cf(unsafe {
-        CFArrayCreate(std::ptr::null(), vals.as_ptr(), vals.len() as isize, &kCFTypeArrayCallBacks as *const c_void)
     })
 }
 
@@ -280,8 +257,6 @@ pub const kCGEventRightMouseUp: u32 = 4;
 pub const kCGEventMouseMoved: u32 = 5;
 pub const kCGEventLeftMouseDragged: u32 = 6;
 pub const kCGEventRightMouseDragged: u32 = 7;
-pub const kCGEventKeyDown: u32 = 10;
-pub const kCGEventKeyUp: u32 = 11;
 pub const kCGEventFlagsChanged: u32 = 12;
 pub const kCGEventOtherMouseDown: u32 = 25;
 pub const kCGEventOtherMouseUp: u32 = 26;
