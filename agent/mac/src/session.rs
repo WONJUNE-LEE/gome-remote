@@ -406,10 +406,18 @@ fn end_session(core: &Core, hooks: &Hooks, id: u64, on: &mut bool) {
 fn after_start(core: &Core, hooks: &Hooks, id: u64, started: (Size, u32), on: &mut bool) {
     if core.slot.is_current(id) {
         // The page may have resized or the estimate moved while the capture was starting.
-        let (latest, current) = (*hooks.size.lock().unwrap(), hooks.controller.lock().unwrap().current());
-        if latest != started.0 {
+        // A resize can take seconds, so no lock is held over it: a `size` message that arrives
+        // meanwhile can be overwritten by it, hence look again until the latest size is applied.
+        let mut applied = started.0;
+        loop {
+            let latest = *hooks.size.lock().unwrap();
+            if latest == applied {
+                break;
+            }
             core.parts.capture.resize(latest, bitrate_cap(latest)).unwrap_or_else(|e| eprintln!("[session] {e}"));
+            applied = latest;
         }
+        let current = hooks.controller.lock().unwrap().current();
         if current != started.1 {
             core.parts.capture.set_bitrate(current);
         }
