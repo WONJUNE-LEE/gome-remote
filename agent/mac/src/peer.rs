@@ -109,76 +109,8 @@ impl PeerHandle {
         self.is_alive()
             && !matches!(self.texts.try_send(text), Err(TrySendError::Full(_) | TrySendError::Disconnected(_)))
     }
-    /// Whether the peer was closed by a take-over.
-    #[cfg(test)]
-    pub(crate) fn is_replaced(&self) -> bool {
-        self.replaced.load(Relaxed)
-    }
-    /// A handle with no peer behind it, for tests of whatever holds handles.
-    #[cfg(test)]
-    pub fn detached() -> PeerHandle {
-        PeerHandle {
-            alive: Arc::new(AtomicBool::new(true)),
-            frames: sync_channel(1).0,
-            texts: sync_channel(CONTROL_CAPACITY).0,
-            repair: Arc::default(),
-            replaced: Arc::default(),
-        }
-    }
-    /// Like `detached`, but the queue's other end is returned so a test can look into it.
-    #[cfg(test)]
-    fn detached_with_queues(
-        frame_capacity: usize,
-        text_capacity: usize,
-    ) -> (PeerHandle, Receiver<Msg>, Receiver<String>) {
-        let (frames, rx) = sync_channel(frame_capacity);
-        let (texts, text_rx) = sync_channel(text_capacity);
-        (
-            PeerHandle {
-                alive: Arc::new(AtomicBool::new(true)),
-                frames,
-                texts,
-                repair: Arc::default(),
-                replaced: Arc::default(),
-            },
-            rx,
-            text_rx,
-        )
-    }
-    /// A handle whose queues (both of this capacity) a test (of whatever holds handles) can
-    /// look into.
-    #[cfg(test)]
-    pub(crate) fn observed(capacity: usize) -> (PeerHandle, QueueProbe) {
-        PeerHandle::observed_with(capacity, capacity)
-    }
-    /// Like `observed`, with a capacity of its own for the frame queue and for the text queue.
-    #[cfg(test)]
-    pub(crate) fn observed_with(frame_capacity: usize, text_capacity: usize) -> (PeerHandle, QueueProbe) {
-        let (handle, rx, text_rx) = PeerHandle::detached_with_queues(frame_capacity, text_capacity);
-        (handle, QueueProbe(rx, text_rx))
-    }
 }
 
-/// What a test sees of the frames that reached one peer's queue.
-#[cfg(test)]
-pub(crate) struct QueueProbe(Receiver<Msg>, Receiver<String>);
-#[cfg(test)]
-impl QueueProbe {
-    /// The payload of every frame that arrived since the last call.
-    pub(crate) fn frames(&self) -> Vec<Vec<u8>> {
-        self.0
-            .try_iter()
-            .filter_map(|m| match m {
-                Msg::Frame(frame) => Some(frame.data),
-                Msg::Udp(..) => None,
-            })
-            .collect()
-    }
-    /// Every text queued for the page since the last call.
-    pub(crate) fn texts(&self) -> Vec<String> {
-        self.1.try_iter().collect()
-    }
-}
 impl FrameTarget for PeerHandle {
     /// False when the peer is gone. A frame that finds the queue full is dropped (the peer
     /// is behind) and the peer is still there; the drop is noted so the peer thread asks for
@@ -582,8 +514,73 @@ fn run(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    impl PeerHandle {
+        /// Whether the peer was closed by a take-over.
+        pub(crate) fn is_replaced(&self) -> bool {
+            self.replaced.load(Relaxed)
+        }
+        /// A handle with no peer behind it, for tests of whatever holds handles.
+        pub(crate) fn detached() -> PeerHandle {
+            PeerHandle {
+                alive: Arc::new(AtomicBool::new(true)),
+                frames: sync_channel(1).0,
+                texts: sync_channel(CONTROL_CAPACITY).0,
+                repair: Arc::default(),
+                replaced: Arc::default(),
+            }
+        }
+        /// Like `detached`, but the queue's other end is returned so a test can look into it.
+        fn detached_with_queues(
+            frame_capacity: usize,
+            text_capacity: usize,
+        ) -> (PeerHandle, Receiver<Msg>, Receiver<String>) {
+            let (frames, rx) = sync_channel(frame_capacity);
+            let (texts, text_rx) = sync_channel(text_capacity);
+            (
+                PeerHandle {
+                    alive: Arc::new(AtomicBool::new(true)),
+                    frames,
+                    texts,
+                    repair: Arc::default(),
+                    replaced: Arc::default(),
+                },
+                rx,
+                text_rx,
+            )
+        }
+        /// A handle whose queues (both of this capacity) a test (of whatever holds handles) can
+        /// look into.
+        pub(crate) fn observed(capacity: usize) -> (PeerHandle, QueueProbe) {
+            PeerHandle::observed_with(capacity, capacity)
+        }
+        /// Like `observed`, with a capacity of its own for the frame queue and for the text queue.
+        pub(crate) fn observed_with(frame_capacity: usize, text_capacity: usize) -> (PeerHandle, QueueProbe) {
+            let (handle, rx, text_rx) = PeerHandle::detached_with_queues(frame_capacity, text_capacity);
+            (handle, QueueProbe(rx, text_rx))
+        }
+    }
+
+    /// What a test sees of the frames that reached one peer's queue.
+    pub(crate) struct QueueProbe(Receiver<Msg>, Receiver<String>);
+    impl QueueProbe {
+        /// The payload of every frame that arrived since the last call.
+        pub(crate) fn frames(&self) -> Vec<Vec<u8>> {
+            self.0
+                .try_iter()
+                .filter_map(|m| match m {
+                    Msg::Frame(frame) => Some(frame.data),
+                    Msg::Udp(..) => None,
+                })
+                .collect()
+        }
+        /// Every text queued for the page since the last call.
+        pub(crate) fn texts(&self) -> Vec<String> {
+            self.1.try_iter().collect()
+        }
+    }
 
     #[test]
     fn idle_expires_only_after_ten_seconds() {

@@ -70,103 +70,6 @@ pub trait Board: Send + Sync {
     fn console_locked(&self) -> bool;
 }
 
-/// A board a test drives: every answer is settable and every call is recorded. One fake
-/// serves the sessions' `FakePlatform` and the clipboard state machine's tests.
-#[cfg(test)]
-#[derive(Default)]
-pub(crate) struct FakeBoard {
-    count: std::sync::atomic::AtomicI64,
-    access: std::sync::Mutex<Option<Access>>,
-    read: std::sync::Mutex<Option<PasteRead>>,
-    locked: std::sync::atomic::AtomicBool,
-    writes: std::sync::Mutex<Vec<(String, bool)>>,
-    reads: std::sync::atomic::AtomicUsize,
-    gate: std::sync::Mutex<ReadGate>,
-    gate_changed: std::sync::Condvar,
-}
-
-/// What a test does to `FakeBoard::read` to make it block like a macOS paste-privacy alert.
-#[cfg(test)]
-#[derive(Default)]
-struct ReadGate {
-    /// Reads wait here until `release_reads`.
-    held: bool,
-    /// A read is waiting at the gate.
-    waiting: bool,
-}
-
-#[cfg(test)]
-impl FakeBoard {
-    /// Makes every `read` block until `release_reads` (a pasteboard alert waiting for an answer).
-    pub(crate) fn hold_reads(&self) {
-        self.gate.lock().unwrap().held = true;
-    }
-    /// Lets the blocked reads (and later ones) through.
-    pub(crate) fn release_reads(&self) {
-        self.gate.lock().unwrap().held = false;
-        self.gate_changed.notify_all();
-    }
-    /// Waits (up to 3 s) until a `read` is blocked at the gate; whether one is.
-    pub(crate) fn wait_for_blocked_read(&self) -> bool {
-        let guard = self.gate.lock().unwrap();
-        let (guard, _) = self
-            .gate_changed
-            .wait_timeout_while(guard, std::time::Duration::from_secs(3), |gate| !gate.waiting)
-            .unwrap();
-        guard.waiting
-    }
-    /// Pretends another program copied: the change count advances.
-    pub(crate) fn bump(&self) -> i64 {
-        self.count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
-    }
-    pub(crate) fn set_access(&self, access: Access) {
-        *self.access.lock().unwrap() = Some(access);
-    }
-    pub(crate) fn set_read(&self, read: PasteRead) {
-        *self.read.lock().unwrap() = Some(read);
-    }
-    pub(crate) fn set_locked(&self, locked: bool) {
-        self.locked.store(locked, std::sync::atomic::Ordering::SeqCst);
-    }
-    /// Every `write` so far: text and the concealed flag.
-    pub(crate) fn writes(&self) -> Vec<(String, bool)> {
-        self.writes.lock().unwrap().clone()
-    }
-    /// How many times `read` was called.
-    pub(crate) fn reads(&self) -> usize {
-        self.reads.load(std::sync::atomic::Ordering::SeqCst)
-    }
-}
-
-#[cfg(test)]
-impl Board for FakeBoard {
-    fn change_count(&self) -> i64 {
-        self.count.load(std::sync::atomic::Ordering::SeqCst)
-    }
-    fn access(&self) -> Access {
-        self.access.lock().unwrap().unwrap_or(Access::AlwaysAllow)
-    }
-    fn read(&self) -> PasteRead {
-        self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let result = self.read.lock().unwrap().clone().unwrap_or(PasteRead::NoText);
-        let mut gate = self.gate.lock().unwrap();
-        if gate.held {
-            gate.waiting = true;
-            self.gate_changed.notify_all();
-            gate = self.gate_changed.wait_while(gate, |gate| gate.held).unwrap();
-            gate.waiting = false;
-        }
-        result
-    }
-    fn write(&self, text: &str, concealed: bool) -> i64 {
-        self.writes.lock().unwrap().push((text.to_string(), concealed));
-        self.bump()
-    }
-    fn console_locked(&self) -> bool {
-        self.locked.load(std::sync::atomic::Ordering::SeqCst)
-    }
-}
-
 /// The virtual key code of V.
 const KEY_V: u16 = 9;
 /// The modifier bitmask of Command alone.
@@ -407,9 +310,102 @@ impl ClipState {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::protocol::SkipReason;
+
+    /// A board a test drives: every answer is settable and every call is recorded. One fake
+    /// serves the sessions' `FakePlatform` and the clipboard state machine's tests.
+    #[derive(Default)]
+    pub(crate) struct FakeBoard {
+        count: std::sync::atomic::AtomicI64,
+        access: std::sync::Mutex<Option<Access>>,
+        read: std::sync::Mutex<Option<PasteRead>>,
+        locked: std::sync::atomic::AtomicBool,
+        writes: std::sync::Mutex<Vec<(String, bool)>>,
+        reads: std::sync::atomic::AtomicUsize,
+        gate: std::sync::Mutex<ReadGate>,
+        gate_changed: std::sync::Condvar,
+    }
+
+    /// What a test does to `FakeBoard::read` to make it block like a macOS paste-privacy alert.
+    #[derive(Default)]
+    struct ReadGate {
+        /// Reads wait here until `release_reads`.
+        held: bool,
+        /// A read is waiting at the gate.
+        waiting: bool,
+    }
+
+    impl FakeBoard {
+        /// Makes every `read` block until `release_reads` (a pasteboard alert waiting for an answer).
+        pub(crate) fn hold_reads(&self) {
+            self.gate.lock().unwrap().held = true;
+        }
+        /// Lets the blocked reads (and later ones) through.
+        pub(crate) fn release_reads(&self) {
+            self.gate.lock().unwrap().held = false;
+            self.gate_changed.notify_all();
+        }
+        /// Waits (up to 3 s) until a `read` is blocked at the gate; whether one is.
+        pub(crate) fn wait_for_blocked_read(&self) -> bool {
+            let guard = self.gate.lock().unwrap();
+            let (guard, _) = self
+                .gate_changed
+                .wait_timeout_while(guard, std::time::Duration::from_secs(3), |gate| !gate.waiting)
+                .unwrap();
+            guard.waiting
+        }
+        /// Pretends another program copied: the change count advances.
+        pub(crate) fn bump(&self) -> i64 {
+            self.count.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1
+        }
+        pub(crate) fn set_access(&self, access: Access) {
+            *self.access.lock().unwrap() = Some(access);
+        }
+        pub(crate) fn set_read(&self, read: PasteRead) {
+            *self.read.lock().unwrap() = Some(read);
+        }
+        pub(crate) fn set_locked(&self, locked: bool) {
+            self.locked.store(locked, std::sync::atomic::Ordering::SeqCst);
+        }
+        /// Every `write` so far: text and the concealed flag.
+        pub(crate) fn writes(&self) -> Vec<(String, bool)> {
+            self.writes.lock().unwrap().clone()
+        }
+        /// How many times `read` was called.
+        pub(crate) fn reads(&self) -> usize {
+            self.reads.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
+
+    impl Board for FakeBoard {
+        fn change_count(&self) -> i64 {
+            self.count.load(std::sync::atomic::Ordering::SeqCst)
+        }
+        fn access(&self) -> Access {
+            self.access.lock().unwrap().unwrap_or(Access::AlwaysAllow)
+        }
+        fn read(&self) -> PasteRead {
+            self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            let result = self.read.lock().unwrap().clone().unwrap_or(PasteRead::NoText);
+            let mut gate = self.gate.lock().unwrap();
+            if gate.held {
+                gate.waiting = true;
+                self.gate_changed.notify_all();
+                gate = self.gate_changed.wait_while(gate, |gate| gate.held).unwrap();
+                gate.waiting = false;
+            }
+            result
+        }
+        fn write(&self, text: &str, concealed: bool) -> i64 {
+            self.writes.lock().unwrap().push((text.to_string(), concealed));
+            self.bump()
+        }
+        fn console_locked(&self) -> bool {
+            self.locked.load(std::sync::atomic::Ordering::SeqCst)
+        }
+    }
 
     impl ClipState {
         /// One poll, whole. The messages for the page, in order: the lock change, then the
