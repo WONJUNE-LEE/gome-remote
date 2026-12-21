@@ -5,7 +5,7 @@
     <!-- Local page with no remote content; its inline script only writes text with textContent. -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'"
     />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Gome Remote</title>
@@ -49,9 +49,8 @@
           "Noto Sans KR",
           sans-serif;
       }
-      /* The window's title bar on Windows and Linux, where the OS draws the caption
-         buttons over its right end (the window controls overlay, class "wco"); a plain
-         bar on the Mac. */
+      /* The window's title bar. Windows and Linux have no OS one, so the buttons are
+         here; on the Mac the traffic lights sit over the left end. */
       header {
         flex-shrink: 0;
         height: 40px;
@@ -59,14 +58,32 @@
         align-items: center;
         gap: 10px;
         padding: 0 14px;
-        padding-right: calc(
-          100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)
-        );
         font-size: 12px;
         user-select: none;
       }
-      .wco header {
-        -webkit-app-region: drag;
+      .inset header {
+        padding-left: 80px;
+      }
+      #window-buttons {
+        display: flex;
+        margin: 0 -14px 0 auto;
+      }
+      #window-buttons button {
+        width: 46px;
+        height: 40px;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        border-radius: 0;
+        background: none;
+        font: 14px/1 sans-serif;
+      }
+      #window-buttons button:hover {
+        background: rgb(127 127 127 / 25%);
+      }
+      #window-buttons button[data-window="close"]:hover {
+        background: #c42b1c;
+        color: #ffffff;
       }
       .mark {
         width: 18px;
@@ -167,6 +184,17 @@
           <path d="M9 20h6M12 16v4" /></svg
       ></span>
       Gome Remote
+      <span id="window-buttons" hidden>
+        <button type="button" data-window="minimize" aria-label="최소화">
+          &#x2013;
+        </button>
+        <button type="button" data-window="toggle-maximize" aria-label="최대화">
+          &#x25A1;
+        </button>
+        <button type="button" data-window="close" aria-label="닫기">
+          &#x2715;
+        </button>
+      </span>
     </header>
     <main>
       <h1 id="title">서버 주소</h1>
@@ -195,18 +223,17 @@
     </main>
     <script>
       const $ = (id) => document.getElementById(id);
-      if (
-        typeof navigator === "object" &&
-        navigator.windowControlsOverlay &&
-        navigator.windowControlsOverlay.visible
-      )
-        document.body.classList.add("wco");
       const setup = window.desktopSetup;
-      const readable = (error) =>
-        String((error && error.message) || error).replace(
-          /^Error invoking remote method '[^']+': (Error: )?/,
-          "",
-        );
+      const app = window.desktop;
+      if (app.titleBar === "inset") document.body.classList.add("inset");
+      else $("window-buttons").hidden = false;
+      for (const button of document.querySelectorAll("[data-window]"))
+        button.onclick = () => app.windowControl(button.dataset.window);
+      document.querySelector("header").onmousedown = (event) => {
+        if (event.button !== 0 || event.target.closest("button")) return;
+        app.windowControl(event.detail === 2 ? "toggle-maximize" : "drag");
+      };
+      const readable = (error) => String((error && error.message) || error);
       const unreachable =
         new URLSearchParams(location.search).get("reason") === "unreachable";
       const show = (title, text) => {
@@ -221,7 +248,7 @@
           node?.state,
         );
       };
-      // The app's Tailscale node is not ready. The main process opens the gateway as soon
+      // The app's Tailscale node is not ready. The app opens the gateway as soon
       // as it is, so a later "Running" means that the gateway is opening now.
       const showNode = (node) => {
         showLogout(node);

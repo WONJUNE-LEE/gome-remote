@@ -1,0 +1,52 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Gome Remote",
+  "version": "../package.json",
+  "identifier": "net.gome.remote",
+  "build": {
+    "frontendDist": "ui"
+  },
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis", "app", "dmg"],
+    "category": "Productivity",
+    "externalBin": ["binaries/gome-remote-tsnet"],
+    "resources": {
+      "binaries/gome-remote-tsnet-licenses.txt": "gome-remote-tsnet-licenses.txt"
+    },
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico",
+      "icons/icon.icns",
+      "icons/icon.png"
+    ],
+    "macOS": {
+      "minimumSystemVersion": "14.0",
+      "hardenedRuntime": false
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEU5NkRBQkJFMjcwMTM3NDcKUldSSE53RW52cXR0NlpSY1JpYSt1dXhzQ2EySURDVG9rbWdVRGtSSk9vazJDNncwa3Z2NGU2UDcK",
+      "endpoints": [
+        "https://github.com/WONJUNE-LEE/gome-remote/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  }
+}

@@ -11,4 +11,7 @@ config.local.json
 output/
 .playwright-cli/
 agent/mac/target/
-tsnet/bin/
+desktop/target/
+desktop/binaries/
+desktop/gen/
+desktop/permissions/

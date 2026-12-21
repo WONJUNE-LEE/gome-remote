@@ -1,0 +1,43 @@
+[package]
+name = "gome-remote"
+description = "Gome Remote desktop app: a thin window on the gateway's web page"
+edition = "2021"
+publish = false
+# The app's version is package.json's (tauri.conf.json points at it).
+
+[build-dependencies]
+tauri-build = { version = "2.6", features = [] }
+
+[dependencies]
+tauri = { version = "2.12", features = ["macos-proxy"] }
+tauri-plugin-single-instance = "2"
+tauri-plugin-updater = "2.14"
+arboard = { version = "3.6", default-features = false }
+gethostname = "1"
+open = "5"
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+rfd = { version = "0.18", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["io-util", "macros", "net", "sync", "time"] }
+url = "2"
+
+[target.'cfg(any(target_os = "linux", target_os = "freebsd"))'.dependencies]
+rfd = { version = "0.18", default-features = false, features = ["gtk3"] }
+
+[target.'cfg(windows)'.dependencies]
+rfd = { version = "0.18", default-features = false, features = ["common-controls-v6"] }
+clipboard-win = "5"
+webview2-com = "0.39"
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+windows-core = "0.62"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSButton", "NSControl", "NSResponder", "NSView", "NSWindow"] }
