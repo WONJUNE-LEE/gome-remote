@@ -2,12 +2,6 @@
 export type TileState =
   "online" | "offline" | "setup" | "permission" | "locked" | "suspect";
 
-// P1 (lock screen pre-test, spec section 3). On 2026-10-16 capture and key input both worked
-// on the lock screen, so a locked Mac (tile word 잠김) can be opened from its agent tile and
-// unlocked through the agent; the VNC tile stays as the fallback. Its counterpart is
-// REFUSE_WHEN_LOCKED in agent/mac/src/status.rs. Set to false (and that to true) to go back.
-export const LOCKED_TILE_ENABLED = true;
-
 // Missing credentials win over power state: the owner can fix that whether or not the
 // machine is on, while "꺼짐" needs no action. A Mac agent that answers but cannot work
 // (permissions, lock screen) says so instead of "켜짐".
@@ -36,18 +30,9 @@ export const stateText = (target: Target, state: TileState) =>
   target.protocol === "agent" && state === "offline"
     ? "오프라인"
     : stateLabel[state];
-// `lockedEnabled` is P1's switch; a test passes it to exercise both of its values.
-export const tileEnabled = (
-  target: Target,
-  lockedEnabled: boolean = LOCKED_TILE_ENABLED,
-) => {
-  const state = tileState(target);
-  return (
-    state === "online" ||
-    state === "suspect" ||
-    (state === "locked" && lockedEnabled)
-  );
-};
+// A locked Mac opens: its agent shows the lock screen and takes the keys that unlock it.
+export const tileEnabled = (target: Target) =>
+  ["online", "suspect", "locked"].includes(tileState(target));
 // The system, then how the app reaches it.
 const systemName = { linux: "Linux", mac: "Mac", windows: "Windows" };
 export function metaText(target: Target): string {

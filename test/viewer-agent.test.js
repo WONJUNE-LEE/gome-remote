@@ -54,7 +54,7 @@ async function opened(options = {}) {
 // ---- the tile states ----
 
 const tilesModule = await loadTs("tiles.ts");
-const { tileState, tileEnabled, stateText, LOCKED_TILE_ENABLED } = tilesModule;
+const { tileState, tileEnabled, stateText } = tilesModule;
 
 test("an agent tile shows its own states: 권한 필요, 잠김, 오프라인; the other targets keep their words", () => {
   const word = (t) => stateText(t, tileState(t));
@@ -80,7 +80,7 @@ test("an agent tile shows its own states: 권한 필요, 잠김, 오프라인; t
   assert.equal(word({ ...vnc, online: false }), "꺼짐", "VNC keeps 꺼짐");
 });
 
-test("a Mac that needs permission is not openable; a locked one follows the P1 switch", () => {
+test("a Mac that needs permission is not openable; a locked one is, to unlock it", () => {
   assert.equal(tileEnabled(mac), true);
   assert.equal(
     tileEnabled({ ...mac, agent: { ...mac.agent, issue: "suspect" } }),
@@ -93,21 +93,7 @@ test("a Mac that needs permission is not openable; a locked one follows the P1 s
   );
   assert.equal(
     tileEnabled({ ...mac, agent: { ...mac.agent, issue: "locked" } }),
-    LOCKED_TILE_ENABLED,
-  );
-  assert.equal(
-    LOCKED_TILE_ENABLED,
     true,
-    "P1 (2026-10-16): the lock screen can be controlled through the agent",
-  );
-  // Both values of the switch, whatever it is set to today.
-  const locked = { ...mac, agent: { ...mac.agent, issue: "locked" } };
-  assert.equal(tileEnabled(locked, true), true, "P1 allows the lock screen");
-  assert.equal(tileEnabled(locked, false), false, "P1 does not");
-  assert.equal(
-    tileEnabled({ ...mac, agent: { ...mac.agent, issue: "permission" } }, true),
-    false,
-    "a missing permission is never overridden by the lock switch",
   );
   assert.equal(tileEnabled({ ...mac, online: false, agent: undefined }), false);
   // A target that is not an agent never gets agent states, whatever the list says.
