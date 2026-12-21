@@ -175,6 +175,17 @@ export const api = {
     appMode && window.desktop!.keyLock
       ? window.desktop!.keyLock(on)
       : Promise.resolve(false),
+  // Bridge version 7 (the Rust app): the page's top bar is the window's title bar, and on
+  // Windows the app hands over the system's keys while the page asks for them.
+  titleBar: appMode ? window.desktop!.titleBar : undefined,
+  windowControl: (action: WindowControl) =>
+    window.desktop!.windowControl!(action),
+  onMaximizedChange: (callback: (maximized: boolean) => void) =>
+    window.desktop!.onMaximizedChange!(callback),
+  keyCaptureSupported: appMode && window.desktop!.keyCaptureSupported === true,
+  keyCapture: (on: boolean) => window.desktop!.keyCapture!(on),
+  onCapturedKey: (callback: (event: CapturedKey) => void) =>
+    window.desktop!.onCapturedKey!(callback),
   // Only the app has an address to change; in a browser the address bar is the setting.
   openSetup: () => (appMode ? window.desktop!.openSetup() : Promise.resolve()),
   // The app's updater (bridge version 5). Browsers and older apps have none, and an

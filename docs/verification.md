@@ -260,9 +260,8 @@ and the agent was opened from its tile.
 - (c) The VNC path showed the lock screen, but the characters typed through it did not appear.
   The cause was not determined.
 
-Outcome: the first branch of P1 ("(a)(b) pass: unlock through the agent"). The switch is set:
-`REFUSE_WHEN_LOCKED = false` in `agent/mac/src/status.rs` and `LOCKED_TILE_ENABLED = true` in
-`src/tiles.ts` (the tile still says 잠김 but opens). The Mac (VNC) tile stays as the fallback.
+Outcome: the first branch of P1 ("(a)(b) pass: unlock through the agent"): the device still
+says 잠김 but opens. The Mac (VNC) tile stays as the fallback.
 
 ## Desktop auto-update: signing check, recorded 2026-10-16
 

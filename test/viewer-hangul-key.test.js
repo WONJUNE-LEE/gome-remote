@@ -38,7 +38,10 @@ const keys = (client) =>
   client.log
     .filter((e) => e[0] === "key")
     .map((e) => `${e[1] ? "down" : "up"}:${e[2].toString(16)}`);
-const tap = (keysym) => [`down:${keysym.toString(16)}`, `up:${keysym.toString(16)}`];
+const tap = (keysym) => [
+  `down:${keysym.toString(16)}`,
+  `up:${keysym.toString(16)}`,
+];
 
 test("a Mac's Caps Lock reaches Ubuntu as one Right Alt press per event, never as Caps Lock", async () => {
   const { v, client, surface } = await session(linuxRdp);
