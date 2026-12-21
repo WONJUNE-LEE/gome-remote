@@ -17,6 +17,19 @@ export function targetForKind(kind, input, id) {
       protocol: "agent",
       hostname: input.hostname,
     };
+  // Another computer's desktop: GNOME Remote Desktop, whose certificate is self-signed.
+  if (kind === "linux-rdp")
+    return {
+      id,
+      name,
+      platform: "linux",
+      protocol: "rdp",
+      hostname: input.hostname,
+      port: 3389,
+      security: "nla",
+      ignoreCertificate: true,
+      persistent: true,
+    };
   if (kind === "ubuntu-local")
     return {
       id,
@@ -73,7 +86,7 @@ const MESSAGES = new Map([
   ],
   [
     "Targets must use a Tailscale IP or loopback.",
-    "Mac의 Tailscale 주소(100.x.y.z)를 입력하세요.",
+    "그 컴퓨터의 Tailscale 주소(100.x.y.z)를 입력하세요.",
   ],
   ["Configure 1–100 targets.", "기기는 100대까지 둘 수 있습니다."],
 ]);

@@ -426,6 +426,24 @@ test(
 );
 
 test(
+  "files with a content hash in their name are kept by the browser; the page itself is checked again",
+  { skip: !posix },
+  async (t) => {
+    const dist = await mkdtemp(join(tmpdir(), "gr-dist-"));
+    t.after(() => rm(dist, { recursive: true, force: true }));
+    await mkdir(join(dist, "assets"));
+    await writeFile(join(dist, "index.html"), "<title>ui</title>");
+    await writeFile(join(dist, "assets/font-abc.woff2"), "font");
+    const f = await fixture(t, { dist });
+    const font = await f.call("/assets/font-abc.woff2");
+    assert.equal(font.headers["content-type"], "font/woff2");
+    assert.match(font.headers["cache-control"], /immutable/);
+    const page = await f.call("/");
+    assert.equal(page.headers["cache-control"], "no-cache");
+  },
+);
+
+test(
   "static files never leave dist: encoded dot segments and absolute paths answer 404",
   { skip: !posix },
   async (t) => {
