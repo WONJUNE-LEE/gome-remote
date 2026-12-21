@@ -732,18 +732,21 @@ svg {
   z-index: 8;
   left: 10px;
   top: 6px;
-  max-width: calc(100% - 20px);
+  /* Three pictures in a row at most, and no wider than the pictures there are. */
+  width: max-content;
+  max-width: min(666px, calc(100% - 20px));
   max-height: calc(100% - 20px);
   overflow: auto;
   padding: 12px;
-  display: grid;
-  grid-template-columns: repeat(3, 206px);
+  display: flex;
+  flex-wrap: wrap;
   gap: 12px;
   border-radius: 14px;
   background: var(--surface);
   box-shadow: var(--shadow);
 }
 .switch-item {
+  width: 206px;
   height: auto;
   padding: 0 0 4px;
   flex-direction: column;
