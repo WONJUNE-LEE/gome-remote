@@ -17,8 +17,8 @@ use crate::{
 /// The initialization script of the window's main frame.
 pub fn script() -> String {
     format!(
-        "({})({});",
-        include_str!("bridge.js").trim_end(),
+        "(() => {{\n{}\nbridge({});\n}})();",
+        include_str!("bridge.js"),
         json!(std::env::consts::OS)
     )
 }

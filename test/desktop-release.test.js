@@ -12,10 +12,9 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { spawnSync } from "node:child_process";
-import { createRequire } from "node:module";
 import yaml from "js-yaml";
+import { latestJson } from "../scripts/latest-json.mjs";
 
-const require = createRequire(import.meta.url);
 // Windows checks files out with CRLF; every pattern below is written for LF.
 const read = async (name) =>
   (await readFile(new URL(`../${name}`, import.meta.url), "utf8")).replace(
@@ -24,181 +23,54 @@ const read = async (name) =>
   );
 const pkg = JSON.parse(await read("package.json"));
 const lock = JSON.parse(await read("package-lock.json"));
+const conf = JSON.parse(await read("desktop/tauri.conf.json"));
 const releaseText = await read(".github/workflows/release.yml");
 const release = yaml.load(releaseText);
-const mac = require("../scripts/mac-sign.cjs");
-const { signMac } = mac;
 
-// ---- package.json ----
+// ---- versions and the updater ----
 
-test("the version, the pinned updater and the lock file agree", () => {
+test("the app's version is package.json's, and the lock file agrees", () => {
   assert.match(pkg.version, /^\d+\.\d+\.\d+$/);
   assert.equal(lock.version, pkg.version);
   assert.equal(lock.packages[""].version, pkg.version);
+  assert.equal(conf.version, "../package.json");
+});
+
+test("the app asks this repository's latest release for updates, with the release key", () => {
+  assert.deepEqual(conf.plugins.updater.endpoints, [
+    "https://github.com/WONJUNE-LEE/gome-remote/releases/latest/download/latest.json",
+  ]);
   assert.match(
-    pkg.dependencies["electron-updater"],
-    /^\d+\.\d+\.\d+$/,
-    "exact",
-  );
-  assert.equal(
-    lock.packages["node_modules/electron-updater"].version,
-    pkg.dependencies["electron-updater"],
-  );
-  assert.equal(pkg.devDependencies["electron-updater"], undefined);
-  // js-yaml parses the workflow below; it is already in the lock file as electron-updater's.
-  assert.match(pkg.devDependencies["js-yaml"], /^\d+\.\d+\.\d+$/, "exact");
-  assert.equal(
-    lock.packages["node_modules/js-yaml"].version,
-    pkg.devDependencies["js-yaml"],
+    Buffer.from(conf.plugins.updater.pubkey, "base64").toString(),
+    /minisign public key/,
   );
 });
 
-test("releases are published as drafts to this repository's GitHub Releases", () => {
-  assert.deepEqual(pkg.build.publish, {
-    provider: "github",
-    owner: "WONJUNE-LEE",
-    repo: "gome-remote",
-    releaseType: "draft",
-  });
-});
-
-test("the Mac build is signed by the hook, not by electron-builder, and makes the zip the updater needs", () => {
-  assert.equal(pkg.build.mac.identity, null);
-  assert.equal(pkg.build.afterSign, "scripts/mac-sign.cjs");
-  assert.ok(pkg.build.mac.target.includes("zip"));
-  assert.ok(pkg.build.mac.target.includes("dmg"));
-});
-
-test("the Mac zip and its blockmap get names without a space (the blockmap must be <zip url>.blockmap)", () => {
-  // GitHub turns the space of the productName into a dot in an uploaded asset name, which
-  // is how 0.3.1 got a zip the updater could not pair with its blockmap.
-  assert.equal(
-    pkg.build.mac.artifactName,
-    "Gome-Remote-${version}-${arch}-mac.${ext}",
-  );
-  // The dmg would otherwise inherit the mac pattern and be renamed.
-  assert.equal(
-    pkg.build.dmg.artifactName,
-    "Gome-Remote-${version}-${arch}.${ext}",
-  );
-});
-
-// ---- scripts/mac-sign.cjs ----
-
-const outDir = path.join("/out", "mac");
-const appPath = path.join(outDir, "Gome Remote.app");
-const context = {
-  electronPlatformName: "darwin",
-  appOutDir: outDir,
-  packager: { appInfo: { productFilename: "Gome Remote" } },
-};
-const recorder = () => {
-  const calls = [];
-  return {
-    calls,
-    run: (command, args) => calls.push([command, ...args]),
-    log: () => {},
-  };
-};
-
-test("without the signing variables the hook does nothing", () => {
-  const r = recorder();
-  assert.equal(signMac(context, { env: {}, ...r }), false);
-  assert.deepEqual(r.calls, []);
-});
-
-test("the hook never touches a build for another platform", () => {
-  const r = recorder();
-  const env = { GOME_MAC_SIGN_KEYCHAIN: "k", GOME_MAC_SIGN_IDENTITY: "i" };
-  assert.equal(
-    signMac({ ...context, electronPlatformName: "win32" }, { env, ...r }),
-    false,
-  );
-  assert.deepEqual(r.calls, []);
-});
-
-test("one signing variable without the other fails the build", () => {
-  for (const env of [
-    { GOME_MAC_SIGN_KEYCHAIN: "k" },
-    { GOME_MAC_SIGN_IDENTITY: "i" },
-  ])
-    assert.throws(() => signMac(context, { env, ...recorder() }), /both/);
-});
-
-test("with the variables it signs the app with the keychain and then verifies strictly", () => {
-  const r = recorder();
-  const env = {
-    GOME_MAC_SIGN_KEYCHAIN: "/tmp/k.keychain-db",
-    GOME_MAC_SIGN_IDENTITY: "Gome Remote Desktop Signing",
-  };
-  assert.equal(signMac(context, { env, ...r }), true);
-  const app = appPath;
-  // The Tailscale helper first: --deep does not reach into Contents/Resources.
-  assert.deepEqual(r.calls[0], [
-    "codesign",
-    "--force",
-    "--sign",
-    "Gome Remote Desktop Signing",
-    "--keychain",
-    "/tmp/k.keychain-db",
-    path.join(app, "Contents", "Resources", "gome-remote-tsnet"),
-  ]);
-  assert.deepEqual(r.calls[1], [
-    "codesign",
-    "--force",
-    "--deep",
-    "--sign",
-    "Gome Remote Desktop Signing",
-    "--keychain",
-    "/tmp/k.keychain-db",
-    app,
-  ]);
-  assert.deepEqual(r.calls[2], [
-    "codesign",
-    "--verify",
-    "--deep",
-    "--strict",
-    "--verbose=2",
-    app,
-  ]);
-  assert.deepEqual(r.calls[3], ["codesign", "-d", "-r-", app]);
-  assert.equal(r.calls.length, 4);
-});
-
-test("the function electron-builder calls signs, verifies and prints the requirement", async () => {
-  const r = recorder();
-  const env = {
-    GOME_MAC_SIGN_KEYCHAIN: "/tmp/k.keychain-db",
-    GOME_MAC_SIGN_IDENTITY: "Gome Remote Desktop Signing",
-  };
-  await mac(context, { env, ...r });
-  assert.deepEqual(
-    r.calls.map((call) => call.slice(0, 3)),
-    [
-      ["codesign", "--force", "--sign"],
-      ["codesign", "--force", "--deep"],
-      ["codesign", "--verify", "--deep"],
-      ["codesign", "-d", "-r-"],
-    ],
-  );
-  assert.deepEqual(r.calls[3], ["codesign", "-d", "-r-", appPath]);
-  // And with no variables it is a no-op that still resolves.
-  const none = recorder();
-  await mac(context, { env: {}, ...none });
-  assert.deepEqual(none.calls, []);
-});
-
-test("a failing codesign fails the build", () => {
-  const env = { GOME_MAC_SIGN_KEYCHAIN: "k", GOME_MAC_SIGN_IDENTITY: "i" };
-  assert.throws(() =>
-    signMac(context, {
-      env,
-      log: () => {},
-      run: () => {
-        throw new Error("codesign failed");
+test("latest.json names both platforms' signed files and refuses a missing signature", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "gome-latest-"));
+  try {
+    const exe = "Gome-Remote-9.9.9-x64-setup.exe";
+    const app = "Gome-Remote-9.9.9-arm64.app.tar.gz";
+    writeFileSync(path.join(dir, `${exe}.sig`), "windows-signature\n");
+    assert.throws(() => latestJson(dir, "v9.9.9", "owner/repo"));
+    writeFileSync(path.join(dir, `${app}.sig`), "");
+    assert.throws(() => latestJson(dir, "v9.9.9", "owner/repo"), /is empty/);
+    writeFileSync(path.join(dir, `${app}.sig`), "mac-signature");
+    const url = "https://github.com/owner/repo/releases/download/v9.9.9/";
+    assert.deepEqual(latestJson(dir, "v9.9.9", "owner/repo", new Date(0)), {
+      version: "9.9.9",
+      pub_date: "1970-01-01T00:00:00.000Z",
+      platforms: {
+        "windows-x86_64": {
+          signature: "windows-signature",
+          url: url + exe,
+        },
+        "darwin-aarch64": { signature: "mac-signature", url: url + app },
       },
-    }),
-  );
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 // ---- .github/workflows/release.yml (parsed, not pattern-matched) ----
@@ -214,10 +86,11 @@ const indexOfStep = (job, name) =>
   steps(job).findIndex((step) => step.name === name);
 const MAC = "runner.os == 'macOS'";
 const IMPORT = "Import the Mac signing certificate";
-const UPLOAD = "Build, sign and upload into the draft release";
-const ZIP_CHECK = "Check the Mac app inside the zip";
+const BUILD = "Build and sign";
+const UPLOAD = "Upload into the draft release";
+const SIGNED = "Check the Mac app inside the update file";
 const KEYCHAIN = "Delete the signing keychain";
-const PUBLISH_STEP = "Check that every update file is attached, then publish";
+const PUBLISH_STEP = "Check that every file is attached, then publish";
 // `needs` is a string or a list in a workflow
 const needs = (job) => [jobs[job].needs ?? []].flat();
 
@@ -274,7 +147,6 @@ test("one job creates the draft release and the platform jobs upload into it", (
   assert.match(create, /isDraft/, "a published release is refused");
   assert.deepEqual([...jobs.build.strategy.matrix.os].sort(), [
     "macos-latest",
-    "ubuntu-latest",
     "windows-latest",
   ]);
   assert.equal(jobs.build.strategy["fail-fast"], false);
@@ -287,8 +159,14 @@ test("one job creates the draft release and the platform jobs upload into it", (
   ])
     assert.ok(runs.includes(command), command);
   assert.ok(runs.indexOf("npm test") < runs.indexOf("npm run build"));
+  const build = stepNamed("build", BUILD);
+  assert.match(build.run, /tauri build .*createUpdaterArtifacts":true/);
+  assert.equal(
+    build.env.TAURI_SIGNING_PRIVATE_KEY,
+    "${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}",
+  );
   const upload = stepNamed("build", UPLOAD);
-  assert.equal(upload.run, "npx electron-builder --publish always");
+  assert.match(upload.run, /gh release upload/);
   assert.equal(upload.env.GH_TOKEN, "${{ secrets.GITHUB_TOKEN }}");
 });
 
@@ -322,12 +200,12 @@ test("a missing Mac signing secret fails the Mac job before anything is built", 
     "the keychain joins the user search list after the key partition list and before the env export (--keychain alone left codesign with no identity on the runner)",
   );
   assert.ok(
-    searchList < step.run.indexOf("GOME_MAC_SIGN_IDENTITY="),
+    searchList < step.run.indexOf("APPLE_SIGNING_IDENTITY="),
     "the search list is set before the identity is exported",
   );
   assert.match(step.run, /GOME_MAC_SIGN_KEYCHAIN=[^\n]*GITHUB_ENV/);
-  assert.match(step.run, /GOME_MAC_SIGN_IDENTITY=[^\n]*GITHUB_ENV/);
-  assert.ok(indexOfStep("build", IMPORT) < indexOfStep("build", UPLOAD));
+  assert.match(step.run, /APPLE_SIGNING_IDENTITY=[^\n]*GITHUB_ENV/);
+  assert.ok(indexOfStep("build", IMPORT) < indexOfStep("build", BUILD));
 });
 
 // The search-list block is cut out of the real workflow text by its markers and run with
@@ -444,12 +322,13 @@ test(
   },
 );
 
-test("the zipped Mac app is checked after the upload, and the keychain is always deleted", () => {
-  const check = stepNamed("build", ZIP_CHECK);
+test("the Mac update file is checked before the upload, and the keychain is always deleted", () => {
+  const check = stepNamed("build", SIGNED);
   assert.equal(check.if, MAC);
-  assert.ok(indexOfStep("build", ZIP_CHECK) > indexOfStep("build", UPLOAD));
-  assert.match(check.run, /ditto -x -k release\/\*\.zip/);
+  assert.ok(indexOfStep("build", SIGNED) > indexOfStep("build", BUILD));
+  assert.ok(indexOfStep("build", SIGNED) < indexOfStep("build", UPLOAD));
   assert.match(check.run, /codesign --verify --deep --strict/);
+  assert.match(check.run, /Contents\/MacOS\/gome-remote-tsnet/);
   assert.match(check.run, /Authority=\$GOME_MAC_SIGN_NAME/);
   assert.match(check.run, /exit 1/);
   assert.equal(release.env.GOME_MAC_SIGN_NAME, "Gome Remote Desktop Signing");
@@ -460,31 +339,11 @@ test("the zipped Mac app is checked after the upload, and the keychain is always
   assert.equal(indexOfStep("build", KEYCHAIN), steps("build").length - 1);
 });
 
-test("the publish step checks every update file and installer, and un-drafts in one place", () => {
-  const run = stepNamed("publish", PUBLISH_STEP).run;
-  const names = ["latest.yml", "latest-mac.yml", "latest-linux.yml"];
-  const list = run.match(/for name in ([^;]*); do/);
-  assert.ok(list, "loops over the update files");
-  assert.deepEqual(list[1].split(" "), names);
-  const loop = run.match(/for pattern in ([^;]*); do/);
-  assert.ok(loop, "loops over the installer patterns");
-  assert.deepEqual(
-    [...loop[1].matchAll(/'([^']*)'/g)].map((m) => m[1]),
-    [
-      "\\.exe$",
-      "\\.exe\\.blockmap$",
-      "\\.dmg$",
-      "\\.zip$",
-      "\\.zip\\.blockmap$",
-      "\\.AppImage$",
-    ],
-  );
-  assert.match(
-    run,
-    /grep -E '\\\.\(exe\|zip\)\$' <<< "\$assets" \|\| true/,
-    "pairs every .exe and .zip with its blockmap",
-  );
-  assert.match(run, /Missing \$name\.blockmap/);
+test("the publish step un-drafts in one place, after writing latest.json", () => {
+  const all = steps("publish").map((step) => step.run ?? "");
+  const written = all.findIndex((run) => run.includes("latest-json.mjs"));
+  assert.ok(written >= 0);
+  assert.ok(written < all.indexOf(stepNamed("publish", PUBLISH_STEP).run));
   assert.equal(releaseText.match(/--draft=false/g).length, 1);
 });
 
@@ -541,15 +400,12 @@ const runPublish = (assetNames) => {
 };
 
 const ALL_ASSETS = [
-  "latest.yml",
-  "latest-mac.yml",
-  "latest-linux.yml",
-  "Gome-Remote-Setup-9.9.9.exe",
-  "Gome-Remote-Setup-9.9.9.exe.blockmap",
-  "Gome-Remote-9.9.9.dmg",
-  "Gome-Remote-9.9.9-mac.zip",
-  "Gome-Remote-9.9.9-mac.zip.blockmap",
-  "Gome-Remote-9.9.9.AppImage",
+  "latest.json",
+  "Gome-Remote-9.9.9-x64-setup.exe",
+  "Gome-Remote-9.9.9-x64-setup.exe.sig",
+  "Gome-Remote-9.9.9-arm64.dmg",
+  "Gome-Remote-9.9.9-arm64.app.tar.gz",
+  "Gome-Remote-9.9.9-arm64.app.tar.gz.sig",
 ];
 const PUBLISH_CALL =
   "release edit v9.9.9 --repo owner/repo --draft=false --latest";
@@ -566,71 +422,20 @@ test(
 );
 
 test(
-  "publish: a missing update file stops the release from being un-drafted",
+  "publish: any one missing or misnamed file stops the release from being un-drafted",
   { skip: !bashAvailable && "needs bash on a POSIX system" },
   () => {
-    const r = runPublish(ALL_ASSETS.filter((n) => n !== "latest-mac.yml"));
-    assert.notEqual(r.status, 0);
-    assert.deepEqual(r.calls, []);
-    assert.match(r.stdout, /Missing latest-mac\.yml/);
-  },
-);
-
-test(
-  "publish: a missing installer stops the release from being un-drafted",
-  { skip: !bashAvailable && "needs bash on a POSIX system" },
-  () => {
-    const r = runPublish(ALL_ASSETS.filter((n) => !n.endsWith(".AppImage")));
-    assert.notEqual(r.status, 0);
-    assert.deepEqual(r.calls, []);
-    assert.match(r.stdout, /Missing a file matching .*AppImage/);
-  },
-);
-
-test(
-  "publish: the 0.3.1 shape, a zip whose blockmap has another name, is not published",
-  { skip: !bashAvailable && "needs bash on a POSIX system" },
-  () => {
-    const r = runPublish(
-      ALL_ASSETS.map((n) =>
-        n === "Gome-Remote-9.9.9-mac.zip.blockmap"
-          ? "Gome.Remote-9.9.9-mac.zip.blockmap"
-          : n,
-      ),
-    );
-    assert.notEqual(r.status, 0);
-    assert.deepEqual(r.calls, []);
-    assert.match(r.stdout, /Missing Gome-Remote-9\.9\.9-mac\.zip\.blockmap/);
-    assert.doesNotMatch(r.stdout, /Missing Gome-Remote-Setup/);
-  },
-);
-
-test(
-  "publish: an installer whose blockmap is missing or misnamed is not published",
-  { skip: !bashAvailable && "needs bash on a POSIX system" },
-  () => {
-    const missing = runPublish(
-      ALL_ASSETS.filter((n) => n !== "Gome-Remote-Setup-9.9.9.exe.blockmap"),
-    );
-    assert.notEqual(missing.status, 0);
-    assert.deepEqual(missing.calls, []);
-    assert.match(
-      missing.stdout,
-      /Missing Gome-Remote-Setup-9\.9\.9\.exe\.blockmap/,
-    );
-    const misnamed = runPublish(
-      ALL_ASSETS.map((n) =>
-        n === "Gome-Remote-Setup-9.9.9.exe.blockmap"
-          ? "Gome.Remote.Setup.9.9.9.exe.blockmap"
-          : n,
-      ),
-    );
-    assert.notEqual(misnamed.status, 0);
-    assert.deepEqual(misnamed.calls, []);
-    assert.match(
-      misnamed.stdout,
-      /Missing Gome-Remote-Setup-9\.9\.9\.exe\.blockmap/,
-    );
+    for (const name of ALL_ASSETS) {
+      // GitHub turns a space of an uploaded name into a dot.
+      const dotted = name.replace("Gome-Remote", "Gome.Remote");
+      const assets = ALL_ASSETS.flatMap((n) =>
+        n !== name ? [n] : dotted === name ? [] : [dotted],
+      );
+      const r = runPublish(assets);
+      assert.notEqual(r.status, 0, name);
+      assert.deepEqual(r.calls, [], name);
+      assert.match(r.stdout, new RegExp(`Missing ${name}`));
+    }
   },
 );
 
@@ -655,6 +460,8 @@ test("no step prints a secret, directly or through its environment variable", ()
     for (const [name, value] of Object.entries(env))
       if (String(value).includes("secrets.")) secretNames.add(name);
   assert.ok(secretNames.has("MAC_SIGN_P12_PASSWORD"));
+  assert.ok(secretNames.has("TAURI_SIGNING_PRIVATE_KEY"));
+  assert.ok(secretNames.has("TAURI_SIGNING_PRIVATE_KEY_PASSWORD"));
   assert.ok(secretNames.has("GH_TOKEN"));
   for (const job of Object.values(jobs))
     for (const step of job.steps) {
@@ -680,9 +487,9 @@ test("no step prints a secret, directly or through its environment variable", ()
 
 test("pull request and push builds stay publish-free", async () => {
   const build = await read(".github/workflows/build.yml");
-  assert.match(pkg.scripts.dist, /electron-builder --publish never/);
-  assert.match(build, /npm run dist/);
-  assert.equal(build.includes("--publish always"), false);
+  assert.match(build, /tauri build/);
+  assert.equal(build.includes("gh release"), false);
+  assert.equal(build.includes("secrets."), false);
 });
 
 // ---- scripts/make-mac-signing-cert.sh ----

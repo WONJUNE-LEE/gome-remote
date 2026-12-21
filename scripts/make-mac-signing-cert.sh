@@ -5,9 +5,9 @@
 #   MAC_SIGN_P12_PASSWORD  its password
 #
 # Run it once, on a machine you trust, and keep the .p12 (see --keep) somewhere safe and
-# private. Squirrel.Mac installs an update only if it is signed by the same certificate as
-# the installed app, so a lost or replaced certificate means every Mac user has to install
-# the next version by hand once. Nothing is written inside the repository, and the key
+# private. macOS keeps what the user allowed an app only for the same signer, so every
+# release is signed with this certificate; after a lost or replaced one the Mac asks its
+# users for those permissions again. Nothing is written inside the repository, and the key
 # never leaves the temporary directory unless you pass --keep.
 #
 #   scripts/make-mac-signing-cert.sh [--keep DIR]

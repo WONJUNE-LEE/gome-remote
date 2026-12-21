@@ -8,7 +8,7 @@
 // 6 mediaRelay. Version 7 adds the window (titleBar, windowControl, onMaximizedChange) and
 // the native key capture (keyCaptureSupported, keyCapture, onCapturedKey), and drops
 // keyLockSupported and keyLock.
-(platform) => {
+function bridge(platform) {
   const call = (method, args) =>
     window.__TAURI_INTERNALS__
       .invoke("desktop_call", { method, args })
@@ -28,7 +28,7 @@
   });
   const onMaximized = on("maximized");
 
-  const bridge = {
+  const desktop = {
     bridgeVersion: 7,
     // "buttons": no OS title bar, the page draws the window buttons and the drag area.
     // "inset": the Mac's traffic lights sit over the left of the page's 40px top bar.
@@ -64,14 +64,11 @@
     onUpdateReady: on("update-ready"),
   };
   Object.defineProperty(window, "desktop", {
-    value: Object.freeze(bridge),
+    value: Object.freeze(desktop),
     enumerable: true,
   });
 
-  if (
-    location.protocol === "tauri:" ||
-    location.hostname === "tauri.localhost"
-  )
+  if (location.protocol === "tauri:" || location.hostname === "tauri.localhost")
     Object.defineProperty(window, "desktopSetup", {
       value: Object.freeze({
         current: () => call("setup.current"),
