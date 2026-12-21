@@ -4,15 +4,21 @@ One list of your own machines, on your own tailnet. Pick the Ubuntu server or th
 and the desktop fills the window. The same screen runs in the Windows app, the Mac app
 and a browser.
 
-The list (기기) has one row per machine: an icon for the platform, the name, a line that
-says how it is reached (for example "Ubuntu · 원격 로그인" or "Mac · Gome 에이전트"), a
-dot with one word of state and a **연결** button. The state is 켜짐 (on), 꺼짐 (off) or
-설정 필요 (needs setup). The Mac, which has its own agent,
+The first screen shows every machine as its own last picture, the one used last in large.
+Click a picture to connect. Under it stand the name, a dot, and when it was last used, or
+the state when there is one to know: 꺼짐 (off) or 설정 필요 (its login is missing, with a
+**설정하기** button). A Mac, which has its own agent,
 also says 오프라인 (the agent does not answer), 권한 필요 (macOS permissions are missing),
 권한 필요(의심) (the screen only returns black pictures, probably a missing permission) or
-잠김 (the screen is locked). Off, unconfigured and unusable machines have a disabled 연결
-button; 권한 필요(의심) and 잠김 stay openable, so that a screen that has recovered can be
-used and a locked Mac can be unlocked through the agent.
+잠김 (the screen is locked). A machine that is off or unusable is shown in grey and does not
+open; 권한 필요(의심) and 잠김 stay openable, so that a screen that has recovered can be
+used and a locked Mac can be unlocked through the agent. A Mac that also has a Screen
+Sharing (VNC) target is one machine: **화면 공유(VNC)로 열기** is in its **⋯** menu, and
+beside its name while the agent cannot be used.
+
+The pictures are taken from the open session (3 seconds after it starts, once a minute and
+at its end), and stay in this app's own storage on this device. Deleting a machine deletes
+its picture at the next look at the list.
 
 ## How you sign in: one password
 
@@ -22,7 +28,7 @@ used and a locked Mac can be unlocked through the agent.
   session is still there and GDM asks for the password again, like a lock screen.
 - **Mac.** Click 연결 and the Mac screen appears. There is nothing to type in the
   app. The Mac runs a small agent of its own (see [The Mac agent](#the-mac-agent)) that
-  streams the screen as H.264 video straight to your device; a second row, **Mac (VNC)**,
+  streams the screen as H.264 video straight to your device; a second target, **Mac (VNC)**,
   keeps the older route through Apple's Screen Sharing for unlocking the Mac, for
   allowing macOS permissions, and as a way back.
 - **The app itself asks for the server address and a Tailscale login,** once per device.
@@ -146,9 +152,10 @@ argument.
 
 There are two ways, and they edit the same files.
 
-- **In the app.** On the list, **기기 추가** takes a name and a kind (a Mac through its
-  agent, with its Tailscale address and the agent key; or the Ubuntu server itself, offered
-  only while the list has none). The row's **⋯** opens the device page: rename, replace the
+- **In the app.** On the list, **기기 추가** takes a name and a kind: a Mac through its
+  agent (its Tailscale address and the agent key), another Ubuntu or Linux computer (its
+  Tailscale address and its remote login), or the Ubuntu server itself, offered
+  only while the list has none. **⋯ → 기기 설정** opens the device page: rename, replace the
   login (password, or agent key) and delete. No restart and no server terminal. Any
   allowed login can do this. The app's writes must carry an Origin equal to the
   gateway's public origin and are refused without one, so a plain `curl` from the server
@@ -291,10 +298,28 @@ Good to know:
   therefore gives no signal at all (no text arrives and no notice appears) until the agent is
   updated.
 
+### Another Ubuntu computer
+
+Any Ubuntu computer on the tailnet can be a target: **기기 추가 → Ubuntu / Linux**, or an `rdp`
+entry with its Tailscale address and no `profile`. One without a monitor (tested on Ubuntu
+26.04, GNOME 50) runs a desktop session of its own, so there is no login screen in between:
+
+- Install `ubuntu-desktop-minimal` and `gnome-remote-desktop`. On an Ubuntu Server install,
+  first mask the sleep targets and pin `renderer: networkd` in a last file of `/etc/netplan`:
+  the desktop packages bring a NetworkManager default that would cut the network at the next
+  boot.
+- `sudo systemctl enable --now gnome-headless-session@<user>`. If gdm refuses it ("The
+  connection is closed"), give the unit a drop-in with `DynamicUser=no` and `User=root`.
+- As that user: a TLS key and certificate, `grdctl --headless rdp set-tls-key`, `set-tls-cert`,
+  `set-credentials` and `enable`, then
+  `systemctl --user enable --now gnome-remote-desktop-headless`.
+- Let only the gateway's tailnet address reach port 3389 in the firewall.
+
 ### Notes
 
 `ignoreCertificate: true` in the Ubuntu target accepts GNOME Remote Desktop's
-self-signed certificate on loopback. It is a per-target choice, never global.
+self-signed certificate, on loopback or over the tailnet, which is encrypted and
+authenticated by itself. It is a per-target choice, never global.
 
 ## Install the desktop app
 
@@ -351,19 +376,21 @@ own, so that device must run Tailscale.
 
 ## Using it
 
-- Every screen has one 40px bar on top. On the list it shows the app name. In a session it
-  is dark and shows the machine, its state (연결 중, 연결됨, 연결 끊김) and the tools:
-  붙여넣기 (clipboard paste), 텍스트 입력, 해상도 (RDP and the Mac agent; 자동 by default),
-  전체 화면 and a red **연결 끊기**. The bar sits above the picture, never over it, and hides
+- Every screen has one 40px bar on top. In a session it shows the machine and the tools:
+  붙여넣기 (clipboard paste), 텍스트 입력, the resolution (RDP and the Mac agent; 자동 by
+  default), 전체 화면 and **연결 끊기**. The bar sits above the picture, never over it, and hides
   in full screen; F11 toggles full screen locally (on Windows also while the keyboard is
   captured); Escape stays a remote key on a tap.
+- **Switching machines.** Click the machine's name in the bar: the others appear as their
+  last pictures, and a click goes straight to one. The open session ends first; only one
+  machine is connected at a time.
 - In the app the bar is the window's title bar: drag it to move the window. On Windows the
   page draws minimise, maximise and close at its right end, and there is no menu bar. On the
   Mac the traffic lights sit over its left end; the **원격** menu (해상도, 텍스트 입력,
   클립보드 붙여넣기, 다시 연결, 연결 끊기) and **View → 전체 화면** stay.
   The bar comes with the gateway page: update the gateway before the app. A 0.6.0 app
   showing an older gateway page has no window buttons on Windows and nothing to drag.
-- **기기 추가** (above the list) and each row's **⋯** add, rename, re-key and delete devices;
+- **기기 추가** (above the list) and each machine's **⋯ → 기기 설정** add, rename, re-key and delete devices;
   see [Add and manage devices](#add-and-manage-devices). The app sends a password or agent
   key once and never shows it again.
 - 연결 opens the session screen at once with a card: "<name>에 연결하는 중", a spinner,
@@ -450,7 +477,7 @@ login after a FileVault reboot.
   device management needs no restart:
   `systemctl --user restart gome-remote-gateway.service`. Connections drop; the Ubuntu
   session and its windows do not.
-- **Add, rename, delete a device or change its login:** in the app (기기 추가, the row's ⋯)
+- **Add, rename, delete a device or change its login:** in the app (기기 추가, ⋯ → 기기 설정)
   or by hand as above. An address change is delete + add. Every app write logs one line
   (`manage <action> <target> by <login>: ok`, `refused (<status>)` or `failed at ...`) and leaves the previous
   file as `gateway.json.prev`; to undo one, copy it back over `gateway.json` and restart.

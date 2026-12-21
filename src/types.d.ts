@@ -27,7 +27,8 @@ type TargetCredential =
   { agentToken: string } | { username?: string; password: string };
 interface NewTarget {
   name: string;
-  kind: "mac-agent" | "ubuntu-local";
+  // "ubuntu-local" is the gateway's own server; the others are reached at `hostname`.
+  kind: "mac-agent" | "linux-rdp" | "ubuntu-local";
   hostname?: string;
   credential?: TargetCredential;
 }
@@ -50,6 +51,10 @@ interface ViewerState {
 // Version 5 adds the updater (updateState, checkUpdate, restartUpdate, onUpdateReady); the
 // viewer state then also sets the colours of the Windows and Linux caption buttons.
 // Version 6 adds mediaRelay: the app reaches the tailnet through a node of its own.
+// Version 7 is the Rust app: the page draws the title bar (titleBar, windowControl,
+// onMaximizedChange), and the key lock is replaced by keyCapture and onCapturedKey.
+type WindowControl = "minimize" | "toggle-maximize" | "close" | "drag";
+type CapturedKey = { type: "keydown" | "keyup" } & KeyboardEventInit;
 type ClipboardRead =
   | { ok: true; text: string; concealed: boolean }
   | { ok: false; reason: "unfocused" | "failed" };
@@ -86,6 +91,17 @@ interface DesktopBridge extends NativeBridge {
   // Version 6: a loopback UDP port that leads to a tailnet address, or null when the
   // gateway is not reached through the app's own node.
   mediaRelay?(address: string, port: number): Promise<number | null>;
+  // Version 7. "buttons": the window has none, the page draws them (Windows). "inset": the
+  // system's buttons sit over the left end of the page's bar (Mac).
+  titleBar?: "buttons" | "inset";
+  windowControl?(action: WindowControl): Promise<void>;
+  // Also called once with the current state.
+  onMaximizedChange?(callback: (maximized: boolean) => void): () => void;
+  // True only on Windows. While capture is on and the window is in front, the system's keys
+  // arrive through onCapturedKey as the values of a KeyboardEvent.
+  keyCaptureSupported?: boolean;
+  keyCapture?(on: boolean): Promise<boolean>;
+  onCapturedKey?(callback: (event: CapturedKey) => void): () => void;
 }
 // `supported`: the app has an updater (packaged); `ready`: the downloaded version waiting
 // for a restart, or "".
@@ -103,3 +119,4 @@ interface Navigator {
 interface Window {
   desktop?: DesktopBridge;
 }
+declare module "*.css";

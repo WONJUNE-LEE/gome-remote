@@ -1,7 +1,7 @@
-import { loadTs } from "./load-ts.js";
+import { loadTs, loadTsTree } from "./load-ts.js";
 import { agentHarness } from "./agent-harness.js";
 
-// A just-enough browser for src/main.ts: elements are created from the ids in the page
+// A just-enough browser for the page (src/main.ts and its modules): elements are created from the ids in the page
 // template, and Guacamole and fetch are fakes the test drives. Nothing here knows the
 // rules under test; it only records what main.ts does (fetch calls, screens shown).
 class FakeElement {
@@ -128,6 +128,10 @@ export async function viewer({
   browserClipboard,
   // navigator.platform: a Mac client unless a test says otherwise.
   clientPlatform = "MacIntel",
+  // What localStorage holds when the page opens.
+  stored = {},
+  // More members of the app's bridge (bridge version 7).
+  bridge = {},
 } = {}) {
   const rig = realAgent ? await agentHarness() : undefined;
   const fetches = [];
@@ -292,6 +296,7 @@ export async function viewer({
               },
             }
           : {}),
+        ...bridge,
       }
     : undefined;
   // devicePixelRatio is read from the window each time, as in a browser.
@@ -379,6 +384,7 @@ export async function viewer({
         getWidth: () => 1920,
         getHeight: () => 1080,
         scale() {},
+        flatten: () => undefined,
       };
       clients.push(this);
     }
@@ -522,7 +528,6 @@ export async function viewer({
     },
   };
 
-  const tiles = await loadTs("tiles.ts");
   const api = await loadTs("api.ts", {
     window,
     document,
@@ -531,15 +536,6 @@ export async function viewer({
     AbortSignal,
     JSON,
   });
-  const flow = await loadTs("flow.ts");
-  const keyboardLockModule = await loadTs("keyboard-lock.ts");
-  const agentMessages = await loadTs("agent-messages.ts");
-  const agentInput = await loadTs("agent-input.ts");
-  const clipboardSync = await loadTs(
-    "clipboard-sync.ts",
-    {},
-    { "./agent-input": agentInput },
-  );
   const clipboardLocal = await loadTs(
     "clipboard-local.ts",
     { window, navigator },
@@ -567,21 +563,36 @@ export async function viewer({
       return setTimeout(...args);
     },
   });
-  const resolution = await loadTs("resolution.ts", {
-    setTimeout: fakeSetTimeout,
-    clearTimeout: fakeClearTimeout,
-  });
-  await loadTs(
+  // localStorage: its items are its own properties, as in a browser.
+  class FakeStorage {
+    getItem(key) {
+      return this[key] ?? null;
+    }
+    setItem(key, value) {
+      this[key] = String(value);
+    }
+    removeItem(key) {
+      delete this[key];
+    }
+  }
+  const localStorage = Object.assign(new FakeStorage(), stored);
+  await loadTsTree(
     "main.ts",
     {
       window,
       document,
       navigator,
+      localStorage,
       console: { warn: (...args) => warnings.push(args) },
       setTimeout: fakeSetTimeout,
       clearTimeout: fakeClearTimeout,
       location: { hash },
       Event,
+      KeyboardEvent: class {
+        constructor(type, init) {
+          Object.assign(this, init, { type });
+        }
+      },
       ResizeObserver: class {
         constructor(callback) {
           this.callback = callback;
@@ -599,18 +610,11 @@ export async function viewer({
     {
       "../vendor/guacamole.js": { __esModule: true, default: Guacamole },
       "./api": api,
-      "./tiles": tiles,
-      "./flow": flow,
-      "./agent-input": agentInput,
-      "./keyboard-lock": keyboardLockModule,
-      "./clipboard-sync": clipboardSync,
       "./clipboard-local": clipboardLocal,
       "./agent": rig
         ? { createAgentSession: (deps) => rig.mod.createAgentSession(deps) }
         : { createAgentSession: (deps) => new FakeAgent(deps) },
-      "./agent-messages": agentMessages,
       "./measure": measure,
-      "./resolution": resolution,
       "./style.css": {},
     },
   );
@@ -636,6 +640,7 @@ export async function viewer({
     keyboardCalls,
     warnings,
     clipboard,
+    localStorage,
     window,
     settle,
     // The window gains or loses the focus: document.hasFocus() answers, then the

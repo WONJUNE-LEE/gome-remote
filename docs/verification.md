@@ -240,9 +240,8 @@ and the agent was opened from its tile.
 - (c) The VNC path showed the lock screen, but the characters typed through it did not appear.
   The cause was not determined.
 
-Outcome: the first branch of P1 ("(a)(b) pass: unlock through the agent"). The switch is set:
-`REFUSE_WHEN_LOCKED = false` in `agent/mac/src/status.rs` and `LOCKED_TILE_ENABLED = true` in
-`src/tiles.ts` (the tile still says 잠김 but opens). The Mac (VNC) tile stays as the fallback.
+Outcome: the first branch of P1 ("(a)(b) pass: unlock through the agent"): the device still
+says 잠김 but opens. The Mac (VNC) tile stays as the fallback.
 
 ## Desktop auto-update: signing check, recorded 2026-10-16
 
@@ -324,6 +323,29 @@ real client has a result recorded here. The pre-tests and verification runs are 
 section 8 of `docs/mac-agent-spec.md`; each entry below is filled in by the operator or the
 owner with its date and evidence (numbers and words, no tailnet login, device name or
 address) when it is run. Do not edit an entry to say "pass" without that evidence.
+
+How to run them:
+
+- Measuring: `scripts/measure-target.html` full screen and frontmost on the Mac; then `#measure`
+  after the address in the client, or `scripts/measure-drive.mjs measure` (and `soak`) from the
+  gateway server's Chrome. A run counts only if the target page's flip counter grew by exactly N.
+- The path: compare the nominated candidate pair in `chrome://webrtc-internals` with
+  `tailscale ping <Mac>`; write down "direct" or "DERP", never a name.
+- S4 limits this server's receive rate, and gives it back afterwards:
+
+  ```sh
+  sudo modprobe ifb numifbs=1 && sudo ip link set ifb0 up
+  sudo tc qdisc add dev tailscale0 handle ffff: ingress
+  sudo tc filter add dev tailscale0 parent ffff: protocol all u32 match u32 0 0 action mirred egress redirect dev ifb0
+  sudo tc qdisc add dev ifb0 root tbf rate 5mbit burst 32kbit latency 150ms
+  # measure and soak
+  sudo tc qdisc del dev tailscale0 ingress; sudo tc qdisc del dev ifb0 root; sudo ip link set ifb0 down
+  ```
+
+- P4: keep a session open over the date and read the agent's log. Record whether the capture
+  goes on, stops with an error or turns black, where the confirmation window appears, and
+  whether the Mac (VNC) target can click it.
+- A threshold that is missed is investigated (decoder, path, bandwidth estimate), never moved.
 
 - Agent P2. Real clients: the selected ICE pair and whether the path is direct, click-to-picture
   at 2560x1440, still-screen hold with 1000 ms and 100 ms repeat, the decoder in use.

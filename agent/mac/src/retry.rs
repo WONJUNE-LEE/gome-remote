@@ -21,10 +21,6 @@ impl RetryGate {
     pub fn succeeded(&mut self) {
         self.failed_at = None;
     }
-    /// A new session starts with a clean slate.
-    pub fn reset(&mut self) {
-        self.failed_at = None;
-    }
 }
 
 #[cfg(test)]
@@ -55,14 +51,11 @@ mod tests {
     }
 
     #[test]
-    fn success_and_reset_open_the_gate_at_once() {
+    fn success_opens_the_gate_at_once() {
         let t0 = Instant::now();
         let mut gate = RetryGate::default();
         gate.failed(t0);
         gate.succeeded();
-        assert!(gate.ready(t0));
-        gate.failed(t0);
-        gate.reset();
         assert!(gate.ready(t0));
     }
 }

@@ -33,9 +33,6 @@ impl BitrateController {
     pub fn current(&self) -> u32 {
         self.current
     }
-    pub fn cap(&self) -> u32 {
-        self.cap
-    }
 
     /// A new estimate arrived. Returns the bitrate to set when it changes meaningfully.
     pub fn on_estimate(&mut self, estimate_bps: u64) -> Option<u32> {

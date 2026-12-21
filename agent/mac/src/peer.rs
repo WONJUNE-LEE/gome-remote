@@ -4,7 +4,8 @@
 //! source addresses, bandwidth estimation, a 10 s idle close, and the release hook.
 use crate::bitrate::estimator_restart;
 use crate::frame::{EncodedFrame, FrameTarget};
-use crate::http::LogLimiter;
+use crate::http::SessionFailure;
+use crate::log_limit::LogLimiter;
 use crate::protocol::NOTICE_REPLACED;
 use crate::silence::{Silence, RELEASE_AFTER};
 use crate::tailnet::{filter_offer_candidates, is_tailnet_ip};
@@ -108,76 +109,8 @@ impl PeerHandle {
         self.is_alive()
             && !matches!(self.texts.try_send(text), Err(TrySendError::Full(_) | TrySendError::Disconnected(_)))
     }
-    /// Whether the peer was closed by a take-over.
-    #[cfg(test)]
-    pub(crate) fn is_replaced(&self) -> bool {
-        self.replaced.load(Relaxed)
-    }
-    /// A handle with no peer behind it, for tests of whatever holds handles.
-    #[cfg(test)]
-    pub fn detached() -> PeerHandle {
-        PeerHandle {
-            alive: Arc::new(AtomicBool::new(true)),
-            frames: sync_channel(1).0,
-            texts: sync_channel(CONTROL_CAPACITY).0,
-            repair: Arc::default(),
-            replaced: Arc::default(),
-        }
-    }
-    /// Like `detached`, but the queue's other end is returned so a test can look into it.
-    #[cfg(test)]
-    fn detached_with_queues(
-        frame_capacity: usize,
-        text_capacity: usize,
-    ) -> (PeerHandle, Receiver<Msg>, Receiver<String>) {
-        let (frames, rx) = sync_channel(frame_capacity);
-        let (texts, text_rx) = sync_channel(text_capacity);
-        (
-            PeerHandle {
-                alive: Arc::new(AtomicBool::new(true)),
-                frames,
-                texts,
-                repair: Arc::default(),
-                replaced: Arc::default(),
-            },
-            rx,
-            text_rx,
-        )
-    }
-    /// A handle whose queues (both of this capacity) a test (of whatever holds handles) can
-    /// look into.
-    #[cfg(test)]
-    pub(crate) fn observed(capacity: usize) -> (PeerHandle, QueueProbe) {
-        PeerHandle::observed_with(capacity, capacity)
-    }
-    /// Like `observed`, with a capacity of its own for the frame queue and for the text queue.
-    #[cfg(test)]
-    pub(crate) fn observed_with(frame_capacity: usize, text_capacity: usize) -> (PeerHandle, QueueProbe) {
-        let (handle, rx, text_rx) = PeerHandle::detached_with_queues(frame_capacity, text_capacity);
-        (handle, QueueProbe(rx, text_rx))
-    }
 }
 
-/// What a test sees of the frames that reached one peer's queue.
-#[cfg(test)]
-pub(crate) struct QueueProbe(Receiver<Msg>, Receiver<String>);
-#[cfg(test)]
-impl QueueProbe {
-    /// The payload of every frame that arrived since the last call.
-    pub(crate) fn frames(&self) -> Vec<Vec<u8>> {
-        self.0
-            .try_iter()
-            .filter_map(|m| match m {
-                Msg::Frame(frame) => Some(frame.data),
-                Msg::Udp(..) => None,
-            })
-            .collect()
-    }
-    /// Every text queued for the page since the last call.
-    pub(crate) fn texts(&self) -> Vec<String> {
-        self.1.try_iter().collect()
-    }
-}
 impl FrameTarget for PeerHandle {
     /// False when the peer is gone. A frame that finds the queue full is dropped (the peer
     /// is behind) and the peer is still there; the drop is noted so the peer thread asks for
@@ -262,15 +195,6 @@ fn prepare_offer(offer_sdp: &str) -> Result<SdpOffer> {
     SdpOffer::from_sdp_string(&filter_offer_candidates(offer_sdp)).map_err(|e| anyhow!("bad offer: {e:?}"))
 }
 
-/// A log line from a path that can fail per packet: at most one a second, with a count of
-/// what was held back.
-fn limited(limiter: &mut LogLimiter, now: Instant, text: &str) -> Option<String> {
-    match limiter.note(now)? {
-        0 => Some(text.to_string()),
-        held => Some(format!("{text} (and {held} more since the last line)")),
-    }
-}
-
 fn set_socket_buffers(socket: &UdpSocket, bytes: usize) {
     use std::os::fd::AsRawFd;
     let value = bytes as i32;
@@ -306,16 +230,23 @@ fn new_rtc(params: &PeerParams) -> Rtc {
 }
 
 /// Handles an SDP offer: returns the answer and a handle to feed frames and close the peer.
-pub fn accept(offer_sdp: &str, params: PeerParams, hooks: Arc<dyn PeerHooks>) -> Result<(String, PeerHandle)> {
-    let offer = prepare_offer(offer_sdp)?;
+pub fn accept(
+    offer_sdp: &str,
+    params: PeerParams,
+    hooks: Arc<dyn PeerHooks>,
+) -> std::result::Result<(String, PeerHandle), SessionFailure> {
+    let offer = prepare_offer(offer_sdp).map_err(|e| SessionFailure::BadOffer(format!("{e:#}")))?;
     let mut rtc = new_rtc(&params);
 
     // The media socket is bound to the tailnet address, which is also the only host candidate.
     let socket = UdpSocket::bind(SocketAddr::new(params.bind_ip, 0))?;
     let local = socket.local_addr()?;
     set_socket_buffers(&socket, SOCKET_BUFFER);
-    rtc.add_local_candidate(Candidate::host(local, "udp").map_err(|e| anyhow!("candidate: {e:?}"))?);
-    let answer = rtc.sdp_api().accept_offer(offer).map_err(|e| anyhow!("accept_offer: {e:?}"))?;
+    rtc.add_local_candidate(
+        Candidate::host(local, "udp").map_err(|e| SessionFailure::Internal(format!("candidate: {e:?}")))?,
+    );
+    let answer =
+        rtc.sdp_api().accept_offer(offer).map_err(|e| SessionFailure::BadOffer(format!("accept_offer: {e:?}")))?;
     let answer_sdp = answer.to_sdp_string();
 
     let (tx, rx) = sync_channel::<Msg>(QUEUE_CAPACITY);
@@ -414,7 +345,7 @@ fn handle_estimate(estimator: &mut impl Estimator, hooks: &dyn PeerHooks, restar
     if let Some(restart) = estimator_restart(bps) {
         estimator.restart(restart);
         let note = format!("[peer] bandwidth estimate {bps} bps restarted at {restart}");
-        if let Some(line) = limited(restart_log, Instant::now(), &note) {
+        if let Some(line) = restart_log.line(Instant::now(), &note) {
             println!("{line}");
         }
     }
@@ -452,7 +383,7 @@ fn send_to_page(rtc: &mut Rtc, channel: Option<ChannelId>, text: &str, write_log
     let written = channel.and_then(|id| rtc.channel(id)).map(|mut c| c.write(false, text.as_bytes()));
     if !matches!(written, Some(Ok(true))) {
         let note = format!("[peer] data channel write failed ({} bytes)", text.len());
-        if let Some(line) = limited(write_log, Instant::now(), &note) {
+        if let Some(line) = write_log.line(Instant::now(), &note) {
             eprintln!("{line}");
         }
     }
@@ -493,9 +424,7 @@ fn run(
                 Output::Timeout(t) => break t,
                 Output::Transmit(t) => {
                     if let Err(e) = socket.send_to(&t.contents, t.destination) {
-                        if let Some(line) =
-                            limited(&mut send_log, Instant::now(), &format!("[peer] send_to error: {e}"))
-                        {
+                        if let Some(line) = send_log.line(Instant::now(), &format!("[peer] send_to error: {e}")) {
                             eprintln!("{line}");
                         }
                     }
@@ -571,9 +500,7 @@ fn run(
                     match writer.write(pt, Instant::now(), MediaTime::new(rtp, Frequency::NINETY_KHZ), frame.data) {
                         Ok(_) => sent_key |= key,
                         Err(e) => {
-                            if let Some(line) =
-                                limited(&mut write_log, Instant::now(), &format!("[peer] write error: {e:?}"))
-                            {
+                            if let Some(line) = write_log.line(Instant::now(), &format!("[peer] write error: {e:?}")) {
                                 eprintln!("{line}");
                             }
                         }
@@ -587,8 +514,73 @@ fn run(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+
+    impl PeerHandle {
+        /// Whether the peer was closed by a take-over.
+        pub(crate) fn is_replaced(&self) -> bool {
+            self.replaced.load(Relaxed)
+        }
+        /// A handle with no peer behind it, for tests of whatever holds handles.
+        pub(crate) fn detached() -> PeerHandle {
+            PeerHandle {
+                alive: Arc::new(AtomicBool::new(true)),
+                frames: sync_channel(1).0,
+                texts: sync_channel(CONTROL_CAPACITY).0,
+                repair: Arc::default(),
+                replaced: Arc::default(),
+            }
+        }
+        /// Like `detached`, but the queue's other end is returned so a test can look into it.
+        fn detached_with_queues(
+            frame_capacity: usize,
+            text_capacity: usize,
+        ) -> (PeerHandle, Receiver<Msg>, Receiver<String>) {
+            let (frames, rx) = sync_channel(frame_capacity);
+            let (texts, text_rx) = sync_channel(text_capacity);
+            (
+                PeerHandle {
+                    alive: Arc::new(AtomicBool::new(true)),
+                    frames,
+                    texts,
+                    repair: Arc::default(),
+                    replaced: Arc::default(),
+                },
+                rx,
+                text_rx,
+            )
+        }
+        /// A handle whose queues (both of this capacity) a test (of whatever holds handles) can
+        /// look into.
+        pub(crate) fn observed(capacity: usize) -> (PeerHandle, QueueProbe) {
+            PeerHandle::observed_with(capacity, capacity)
+        }
+        /// Like `observed`, with a capacity of its own for the frame queue and for the text queue.
+        pub(crate) fn observed_with(frame_capacity: usize, text_capacity: usize) -> (PeerHandle, QueueProbe) {
+            let (handle, rx, text_rx) = PeerHandle::detached_with_queues(frame_capacity, text_capacity);
+            (handle, QueueProbe(rx, text_rx))
+        }
+    }
+
+    /// What a test sees of the frames that reached one peer's queue.
+    pub(crate) struct QueueProbe(Receiver<Msg>, Receiver<String>);
+    impl QueueProbe {
+        /// The payload of every frame that arrived since the last call.
+        pub(crate) fn frames(&self) -> Vec<Vec<u8>> {
+            self.0
+                .try_iter()
+                .filter_map(|m| match m {
+                    Msg::Frame(frame) => Some(frame.data),
+                    Msg::Udp(..) => None,
+                })
+                .collect()
+        }
+        /// Every text queued for the page since the last call.
+        pub(crate) fn texts(&self) -> Vec<String> {
+            self.1.try_iter().collect()
+        }
+    }
 
     #[test]
     fn idle_expires_only_after_ten_seconds() {
@@ -722,20 +714,6 @@ mod tests {
     }
 
     #[test]
-    fn a_failing_socket_logs_a_line_a_second_not_one_per_packet() {
-        let t0 = Instant::now();
-        let mut limiter = LogLimiter::default();
-        assert_eq!(limited(&mut limiter, t0, "[peer] send_to error: x").as_deref(), Some("[peer] send_to error: x"));
-        for i in 1..=50 {
-            assert_eq!(limited(&mut limiter, t0 + Duration::from_millis(i), "[peer] send_to error: x"), None);
-        }
-        assert_eq!(
-            limited(&mut limiter, t0 + Duration::from_secs(2), "[peer] send_to error: x").as_deref(),
-            Some("[peer] send_to error: x (and 50 more since the last line)")
-        );
-    }
-
-    #[test]
     fn a_stranger_candidate_in_the_offer_does_not_make_the_offer_unusable() {
         // The filter removes these lines before str0m sees them (tailnet.rs tests the filter itself).
         let lines = "a=candidate:9 1 udp 2122260223 192.168.0.5 51001 typ host\r\n\
@@ -788,6 +766,17 @@ mod tests {
         };
         let (_answer, handle) = accept(&offer, params, Arc::new(Quiet)).expect("an answer");
         handle.close();
+    }
+
+    #[test]
+    fn a_socket_that_cannot_be_bound_is_not_the_offers_fault() {
+        let params = PeerParams {
+            bind_ip: "192.0.2.1".parse().unwrap(), // a documentation address: no host has it
+            initial_bitrate: 6_000_000,
+            desired_bitrate: 12_000_000,
+        };
+        let result = accept(&browser_like_offer(""), params, Arc::new(Quiet));
+        assert!(matches!(result, Err(SessionFailure::Internal(_))));
     }
 
     // ---- a whole session against a second str0m playing the browser ----

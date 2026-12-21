@@ -80,7 +80,7 @@ pub fn run() {
 
     let address = SocketAddr::new(config.bind, config.port);
     let guard = Guard::new(address, config.gateway, token);
-    let backend = Arc::new(agent::Agent::new(config.bind));
+    let backend = Arc::new(agent::sessions(config.bind));
     let router = Arc::new(Router::new(guard, backend));
     std::thread::spawn(move || {
         if let Err(e) = http::serve(address, router) {

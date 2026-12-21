@@ -29,7 +29,6 @@ pub fn luma_is_black(luma: &[u8], width: usize, height: usize, stride: usize) ->
 #[derive(Default)]
 pub struct BlackDetector {
     black_since: Option<Instant>,
-    last_content: Option<Instant>,
 }
 
 impl BlackDetector {
@@ -39,19 +38,10 @@ impl BlackDetector {
             self.black_since.get_or_insert(now);
         } else {
             self.black_since = None;
-            self.last_content = Some(now);
         }
-    }
-    /// A new session starts from a clean slate.
-    pub fn reset(&mut self) {
-        *self = BlackDetector::default();
     }
     pub fn suspect(&self, now: Instant) -> bool {
         self.black_since.map(|since| now.saturating_duration_since(since) >= SUSPECT_AFTER).unwrap_or(false)
-    }
-    /// The last time a frame with content arrived (the status' `lastCaptureAt`).
-    pub fn last_content(&self) -> Option<Instant> {
-        self.last_content
     }
 }
 
@@ -161,17 +151,6 @@ mod tests {
         assert!(d.suspect(t0 + Duration::from_secs(7)), "black_since keeps the first black frame");
         d.observe(t0 + Duration::from_secs(8), false);
         assert!(!d.suspect(t0 + Duration::from_secs(60)));
-        assert_eq!(d.last_content(), Some(t0 + Duration::from_secs(8)));
-    }
-
-    #[test]
-    fn reset_forgets_everything() {
-        let t0 = Instant::now();
-        let mut d = BlackDetector::default();
-        d.observe(t0, true);
-        d.reset();
-        assert!(!d.suspect(t0 + Duration::from_secs(60)));
-        assert_eq!(d.last_content(), None);
     }
 
     #[test]

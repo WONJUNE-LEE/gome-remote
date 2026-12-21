@@ -477,10 +477,10 @@ test("an ended session sends nothing for a resized window", async () => {
   assert.deepEqual(plain(v.clients[0].sizes), []);
 });
 
-test("a VNC session never sends a size and keeps the picker disabled", async () => {
+test("a VNC session never sends a size and has no picker", async () => {
   const v = await connected({ appMode: true }, vnc);
   const client = v.clients[0];
-  assert.equal(v.el("resolution").disabled, true);
+  assert.equal(v.el("resolution-field").hidden, true);
   assert.deepEqual(plain(v.sessionRequests()), [
     { targetId: "mac", width: 1280, height: 720 },
   ]);
@@ -491,5 +491,4 @@ test("a VNC session never sends a size and keeps the picker disabled", async () 
   v.resizeViewport(900, 600);
   v.advance(1000);
   assert.deepEqual(plain(client.sizes), []);
-  assert.equal(v.pendingTimers(), 0);
 });
