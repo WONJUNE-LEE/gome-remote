@@ -71,37 +71,6 @@ jobs:
           app="desktop/target/release/bundle/macos/Gome Remote.app/Contents/MacOS"
           test -x "$app/gome-remote-tsnet"
           "$app/gome-remote" --smoke-test
-      - name: TEMPORARY release rehearsal (throwaway certificate and key, uploads nothing)
-        if: runner.os != 'Linux'
-        shell: bash
-        env:
-          GOME_MAC_SIGN_NAME: Gome Remote Desktop Signing
-          GITHUB_REF_NAME_REHEARSAL: v0.6.0
-        run: |
-          node -e '
-            const fs = require("fs");
-            const w = require("js-yaml").load(fs.readFileSync(".github/workflows/release.yml", "utf8"));
-            const run = (name) => w.jobs.build.steps.find((s) => s.name === name).run;
-            fs.writeFileSync("r-import.sh", run("Import the Mac signing certificate"));
-            fs.writeFileSync("r-build.sh", run("Build and sign"));
-            fs.writeFileSync("r-check.sh", run("Check the Mac app inside the update file"));
-            fs.writeFileSync("r-upload.sh", run("Upload into the draft release").replace(/^.*release upload.*$/m, "ls -l out"));
-          '
-          if [ "$RUNNER_OS" = "macOS" ]; then
-            eval "$(scripts/make-mac-signing-cert.sh 2> /dev/null)"
-            export MAC_SIGN_P12_BASE64 MAC_SIGN_P12_PASSWORD
-            GITHUB_ENV="$RUNNER_TEMP/r.env" bash -eo pipefail r-import.sh
-            while IFS= read -r line; do export "$line"; done < "$RUNNER_TEMP/r.env"
-          fi
-          npx tauri signer generate --ci --password rehearsal -w "$RUNNER_TEMP/r.key" > /dev/null
-          export TAURI_SIGNING_PRIVATE_KEY="$(cat "$RUNNER_TEMP/r.key")" TAURI_SIGNING_PRIVATE_KEY_PASSWORD=rehearsal
-          bash -eo pipefail r-build.sh
-          if [ "$RUNNER_OS" = "macOS" ]; then
-            bash -eo pipefail r-check.sh
-            codesign -d -r- "desktop/target/release/bundle/macos/Gome Remote.app"
-            security delete-keychain "$GOME_MAC_SIGN_KEYCHAIN"
-          fi
-          GITHUB_REF_NAME="$GITHUB_REF_NAME_REHEARSAL" bash -eo pipefail r-upload.sh
       - if: runner.os != 'Linux'
         uses: actions/upload-artifact@v4
         with:

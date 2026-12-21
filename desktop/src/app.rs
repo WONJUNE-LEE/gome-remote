@@ -169,7 +169,7 @@ fn window(app: &AppHandle, proxy: Option<Url>, data: Option<PathBuf>) -> tauri::
         builder = builder
             .title_bar_style(tauri::TitleBarStyle::Overlay)
             .hidden_title(true)
-            .traffic_light_position(tauri::LogicalPosition::new(14.0, 18.0));
+            .traffic_light_position(tauri::LogicalPosition::new(14.0, 22.0));
     }
     #[cfg(not(target_os = "macos"))]
     {
