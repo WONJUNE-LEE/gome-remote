@@ -266,18 +266,6 @@ impl ClipState {
         self.watching = on;
     }
 
-    /// One poll, whole. The messages for the page, in order: the lock change, then the clipboard.
-    /// The session does this in three steps instead (`tick_begin`, `read_for_page`, `tick_finish`)
-    /// so the read runs outside its locks.
-    pub fn tick(&mut self, board: &dyn Board) -> Vec<String> {
-        let TickStep { mut texts, read } = self.tick_begin(board);
-        if let Some(ticket) = read {
-            let message = Self::read_for_page(board);
-            texts.extend(self.tick_finish(ticket, message));
-        }
-        texts
-    }
-
     /// The first half of a poll: the lock change, and whether the pasteboard changed under a
     /// watching page (then `read` asks the caller to run `read_for_page` and hand the result to
     /// `tick_finish`). Reads nothing from the pasteboard itself.
@@ -412,12 +400,6 @@ impl ClipState {
         self.release();
     }
 
-    /// The text held for a locked console, for the tests that look at what a session leaves behind.
-    #[cfg(test)]
-    pub(crate) fn held_text(&self) -> Option<&str> {
-        self.held.as_deref()
-    }
-
     /// The lock notice did not reach the page: the next tick announces the state again.
     pub fn forget_lock(&mut self) {
         self.last_lock = None;
@@ -428,6 +410,25 @@ impl ClipState {
 mod tests {
     use super::*;
     use crate::protocol::SkipReason;
+
+    impl ClipState {
+        /// One poll, whole. The messages for the page, in order: the lock change, then the
+        /// clipboard. A session does this in three steps (`tick_begin`, `read_for_page`,
+        /// `tick_finish`) so the read runs outside its locks.
+        fn tick(&mut self, board: &dyn Board) -> Vec<String> {
+            let TickStep { mut texts, read } = self.tick_begin(board);
+            if let Some(ticket) = read {
+                let message = Self::read_for_page(board);
+                texts.extend(self.tick_finish(ticket, message));
+            }
+            texts
+        }
+
+        /// The text held for a locked console, to look at what a session leaves behind.
+        pub(crate) fn held_text(&self) -> Option<&str> {
+            self.held.as_deref()
+        }
+    }
 
     fn types(list: &[&str]) -> Vec<String> {
         list.iter().map(|t| t.to_string()).collect()
