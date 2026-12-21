@@ -203,15 +203,23 @@ impl Tailnet {
                 Err(error) => self.failed(error.to_string()),
                 Ok(mut child) => {
                     let stdout = child.stdout.take().expect("piped");
-                    *self.0.stdin.lock().unwrap() = child.stdin.take();
+                    let mut stdin = child.stdin.take().expect("piped");
                     *self.0.child.lock().unwrap() = Some(child);
                     let hostname = gethostname::gethostname();
-                    let target = self.0.target.lock().unwrap().clone();
-                    self.send(json!({
-                        "stateDir": self.0.state_dir,
-                        "hostname": node_name(&hostname.to_string_lossy()),
-                        "gateway": target,
-                    }));
+                    // The config is the helper's first line, and no change of gateway may
+                    // fall between reading it and the helper taking more lines.
+                    let target = self.0.target.lock().unwrap();
+                    let _ = writeln!(
+                        stdin,
+                        "{}",
+                        json!({
+                            "stateDir": self.0.state_dir,
+                            "hostname": node_name(&hostname.to_string_lossy()),
+                            "gateway": *target,
+                        })
+                    );
+                    *self.0.stdin.lock().unwrap() = Some(stdin);
+                    drop(target);
                     for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                         self.receive(&line);
                     }
