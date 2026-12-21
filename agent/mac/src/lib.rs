@@ -10,6 +10,7 @@ pub mod http;
 pub mod keepalive;
 pub mod keymap;
 pub mod log_cap;
+pub mod log_limit;
 pub mod paths;
 pub mod peer;
 pub mod pressed;

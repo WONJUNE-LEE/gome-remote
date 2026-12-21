@@ -5,14 +5,12 @@ use super::pasteboard::Pasteboard;
 use super::pipeline::Pipeline;
 use super::system;
 use super::wake::WakeLock;
-use crate::clipboard::{Access, Board, PasteRead};
 use crate::frame::FrameTarget;
-use crate::http::{Backend, SessionFailure, SessionRequest};
 use crate::peer;
 use crate::protocol::InputMsg;
 use crate::session::{Capture, Input, Parts, Platform, Sessions};
 use crate::size::Size;
-use crate::status::{DisplayState, Status};
+use crate::status::DisplayState;
 use std::any::Any;
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -57,27 +55,7 @@ impl Input for Injector {
     }
 }
 
-struct System {
-    board: Pasteboard,
-}
-
-impl Board for System {
-    fn change_count(&self) -> i64 {
-        self.board.change_count()
-    }
-    fn access(&self) -> Access {
-        self.board.access()
-    }
-    fn read(&self) -> PasteRead {
-        self.board.read()
-    }
-    fn write(&self, text: &str, concealed: bool) -> i64 {
-        self.board.write(text, concealed)
-    }
-    fn console_locked(&self) -> bool {
-        system::console_locked()
-    }
-}
+struct System;
 
 impl Platform for System {
     fn screen_recording_granted(&self) -> bool {
@@ -104,29 +82,14 @@ impl Platform for System {
     }
 }
 
-pub struct Agent {
-    sessions: Sessions,
-}
-
-impl Agent {
-    pub fn new(bind: IpAddr) -> Agent {
-        Agent {
-            sessions: Sessions::new(Parts {
-                bind,
-                platform: Box::new(System { board: Pasteboard::general() }),
-                capture: Box::new(Pipeline::default()),
-                input: Box::new(Injector::default()),
-                accept: Box::new(peer::accept),
-            }),
-        }
-    }
-}
-
-impl Backend for Agent {
-    fn status(&self) -> Status {
-        self.sessions.status()
-    }
-    fn start_session(&self, request: SessionRequest) -> Result<String, SessionFailure> {
-        self.sessions.start_session(request)
-    }
+/// The real agent: `Sessions` on this Mac's capture, events, system calls and pasteboard.
+pub fn sessions(bind: IpAddr) -> Sessions {
+    Sessions::new(Parts {
+        bind,
+        platform: Box::new(System),
+        board: Box::new(Pasteboard::general()),
+        capture: Box::new(Pipeline::default()),
+        input: Box::new(Injector::default()),
+        accept: Box::new(peer::accept),
+    })
 }

@@ -99,7 +99,7 @@ impl Pipeline {
         let epoch = inner.epoch.fetch_add(1, Relaxed) + 1;
         // Nothing of an earlier session may be repeated into this one.
         *inner.last_frame.lock().unwrap() = None;
-        inner.encoder_gate.lock().unwrap().reset();
+        inner.encoder_gate.lock().unwrap().succeeded(); // a new run starts with a clean slate
         let config = Self::capture_config(&inner.plan.lock().unwrap());
         // A stream the system stopped is still held here (its session ended with it): let it go.
         let stale = inner.capture.lock().unwrap().take();
