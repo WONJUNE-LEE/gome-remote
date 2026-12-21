@@ -112,6 +112,10 @@ fn setup(app: &AppHandle, smoke: bool) -> Result<(), Box<dyn std::error::Error>>
         #[cfg(windows)]
         capture: Mutex::default(),
     });
+    // A development gateway is loopback, which WebKitGTK would send to the proxy too: a
+    // window that starts with one has none.
+    let gateway = app.state::<Shared>().gateway();
+    let proxy = (gateway.is_empty() || on_tailnet(&gateway)).then_some(proxy);
     window(app, proxy, smoke.then(|| dir.join("webview")))?;
     if smoke {
         smoke::run(app.clone());
@@ -123,7 +127,7 @@ fn setup(app: &AppHandle, smoke: bool) -> Result<(), Box<dyn std::error::Error>>
     Ok(())
 }
 
-fn window(app: &AppHandle, proxy: Url, data: Option<PathBuf>) -> tauri::Result<()> {
+fn window(app: &AppHandle, proxy: Option<Url>, data: Option<PathBuf>) -> tauri::Result<()> {
     let handle = app.clone();
     let mut builder = WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::App("setup.html".into()))
         .title("Gome Remote")
@@ -131,7 +135,6 @@ fn window(app: &AppHandle, proxy: Url, data: Option<PathBuf>) -> tauri::Result<(
         .min_inner_size(900.0, 620.0)
         .center()
         .visible(data.is_none())
-        .proxy_url(proxy)
         .initialization_script(bridge::script())
         // The window only ever shows the address page and the gateway's origin.
         .on_navigation(move |url| {
@@ -154,6 +157,9 @@ fn window(app: &AppHandle, proxy: Url, data: Option<PathBuf>) -> tauri::Result<(
             }
         })
         .disable_drag_drop_handler();
+    if let Some(proxy) = proxy {
+        builder = builder.proxy_url(proxy);
+    }
     if let Some(data) = data {
         builder = builder.data_directory(data);
     }
