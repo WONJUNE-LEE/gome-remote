@@ -3,7 +3,7 @@
 //! each session's hooks may touch (spec D3, D4, D5). `mac::agent` plugs the real capture,
 //! input and system calls into it.
 use crate::bitrate::BitrateController;
-use crate::clipboard::{self, Access, Board, ClipState, KeyAct, PasteRead};
+use crate::clipboard::{self, Board, ClipState, KeyAct};
 use crate::frame::{EncodedFrame, FrameTarget};
 use crate::http::{Backend, SessionFailure, SessionRequest};
 use crate::peer::{PeerHandle, PeerHooks, PeerParams};
@@ -48,8 +48,8 @@ pub trait Input: Send + Sync + 'static {
     fn type_keys(&self, text: &str);
 }
 
-/// What the system says (permissions, display, lock screen), and the pasteboard (`Board`).
-pub trait Platform: Board + Send + Sync + 'static {
+/// What the system says (permissions, display, lock screen).
+pub trait Platform: Send + Sync + 'static {
     fn screen_recording_granted(&self) -> bool;
     fn accessibility_granted(&self) -> bool;
     fn display_state(&self) -> DisplayState;
@@ -66,6 +66,8 @@ pub type Accept =
 pub struct Parts {
     pub bind: IpAddr,
     pub platform: Box<dyn Platform>,
+    /// The pasteboard and the console lock.
+    pub board: Box<dyn Board>,
     pub capture: Box<dyn Capture>,
     pub input: Box<dyn Input>,
     pub accept: Accept,
@@ -98,30 +100,9 @@ struct Core {
     poll: Duration,
 }
 
-/// `Platform` seen as the `Board` it contains (a trait object cannot be upcast on the
-/// toolchain this crate supports).
-struct PlatformBoard<'a>(&'a dyn Platform);
-impl Board for PlatformBoard<'_> {
-    fn change_count(&self) -> i64 {
-        self.0.change_count()
-    }
-    fn access(&self) -> Access {
-        self.0.access()
-    }
-    fn read(&self) -> PasteRead {
-        self.0.read()
-    }
-    fn write(&self, text: &str, concealed: bool) -> i64 {
-        self.0.write(text, concealed)
-    }
-    fn console_locked(&self) -> bool {
-        self.0.console_locked()
-    }
-}
-
 impl Core {
-    fn board(&self) -> PlatformBoard<'_> {
-        PlatformBoard(&*self.parts.platform)
+    fn board(&self) -> &dyn Board {
+        &*self.parts.board
     }
 
     fn lifecycle(&self) -> MutexGuard<'_, ()> {
@@ -219,14 +200,14 @@ impl Hooks {
         }
         let Some(read) = self.core.slot.with_current(self.id(), || {
             let mut clip = self.clip();
-            let step = clip.tick_begin(&self.core.board());
+            let step = clip.tick_begin(self.core.board());
             self.send(&mut clip, step.texts);
             step.read
         }) else {
             return false;
         };
         let Some(ticket) = read else { return true };
-        let message = ClipState::read_for_page(&self.core.board());
+        let message = ClipState::read_for_page(self.core.board());
         // The session may have been replaced meanwhile; the state may have moved on (a stale
         // read is dropped by `tick_finish`).
         self.core
@@ -281,12 +262,12 @@ impl PeerHooks for Hooks {
                 }
             }
             Some(InputMsg::Clipboard { text, concealed }) => {
-                self.clip().inbound(&self.core.board(), &text, concealed);
+                self.clip().inbound(self.core.board(), &text, concealed);
             }
-            Some(InputMsg::ClipboardWatch(on)) => self.clip().watch(&self.core.board(), on),
+            Some(InputMsg::ClipboardWatch(on)) => self.clip().watch(self.core.board(), on),
             Some(InputMsg::Key { action, down }) => {
                 let mut clip = self.clip();
-                let decision = clip.on_key(&self.core.board(), action, down);
+                let decision = clip.on_key(self.core.board(), action, down);
                 // Typing happens here, under the lock that made the decision: the lock state
                 // cannot change between deciding to type and typing.
                 match decision.act {
@@ -720,7 +701,6 @@ mod tests {
         /// What the display's current mode is, in pixels; `None` when the system cannot say.
         native: Mutex<Option<Size>>,
         wakes_held: Arc<AtomicUsize>,
-        board: FakeBoard,
     }
     struct WakeGuard(Arc<AtomicUsize>);
     impl Drop for WakeGuard {
@@ -728,23 +708,24 @@ mod tests {
             self.0.fetch_sub(1, SeqCst);
         }
     }
-    impl Board for Arc<FakePlatform> {
+    impl Board for Arc<FakeBoard> {
         fn change_count(&self) -> i64 {
-            self.board.change_count()
+            (**self).change_count()
         }
         fn access(&self) -> Access {
-            self.board.access()
+            (**self).access()
         }
         fn read(&self) -> PasteRead {
-            self.board.read()
+            (**self).read()
         }
         fn write(&self, text: &str, concealed: bool) -> i64 {
-            self.board.write(text, concealed)
+            (**self).write(text, concealed)
         }
         fn console_locked(&self) -> bool {
-            self.board.console_locked()
+            (**self).console_locked()
         }
     }
+
     impl Platform for Arc<FakePlatform> {
         fn screen_recording_granted(&self) -> bool {
             self.screen.load(SeqCst)
@@ -767,25 +748,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_fake_platform_is_a_board_driven_through_its_fake_board() {
-        let platform = Arc::new(FakePlatform {
-            screen: AtomicBool::new(true),
-            accessibility: AtomicBool::new(true),
-            locked: AtomicBool::new(false),
-            native: Mutex::new(Some(Size { w: 2560, h: 1440 })),
-            wakes_held: Arc::new(AtomicUsize::new(0)),
-            board: FakeBoard::default(),
-        });
-        let as_platform: &dyn Platform = &platform;
-        let before = as_platform.change_count();
-        assert_eq!(as_platform.write("a", false), before + 1);
-        assert_eq!(platform.board.writes(), vec![("a".to_string(), false)]);
-        platform.board.set_locked(true);
-        assert!(as_platform.console_locked());
-        assert!(!as_platform.screen_locked(), "the console lock is a separate signal from the CGS one");
-    }
-
     type Peers = Arc<Mutex<Vec<(Arc<dyn PeerHooks>, PeerHandle, String)>>>;
 
     /// The test's grip on one agent: fakes for everything outside it, and the hooks of every
@@ -795,6 +757,7 @@ mod tests {
         log: Arc<Log>,
         capture: Arc<FakeCapture>,
         platform: Arc<FakePlatform>,
+        board: Arc<FakeBoard>,
         peers: Peers,
         /// The frame queue of every peer accepted, in the order of `peers`.
         queues: Arc<Mutex<Vec<QueueProbe>>>,
@@ -830,8 +793,8 @@ mod tests {
             locked: AtomicBool::new(false),
             native: Mutex::new(Some(Size { w: 2560, h: 1440 })),
             wakes_held: Arc::new(AtomicUsize::new(0)),
-            board: FakeBoard::default(),
         });
+        let board: Arc<FakeBoard> = Arc::default();
         let peers: Peers = Arc::default();
         let queues: Arc<Mutex<Vec<QueueProbe>>> = Arc::default();
         let params: Arc<Mutex<Vec<PeerParams>>> = Arc::default();
@@ -851,12 +814,13 @@ mod tests {
         let parts = Parts {
             bind: "127.0.0.1".parse().unwrap(),
             platform: Box::new(platform.clone()),
+            board: Box::new(board.clone()),
             capture: Box::new(capture.clone()),
             input: Box::new(FakeInput(log.clone())),
             accept,
         };
         let agent = Sessions::with_poll(parts, poll);
-        Rig { agent, log, capture, platform, peers, queues, params }
+        Rig { agent, log, capture, platform, board, peers, queues, params }
     }
 
     impl Rig {
@@ -1712,8 +1676,8 @@ mod tests {
             me: Weak::new(),
             ticking: AtomicBool::new(false),
         };
-        rig.platform.board.set_locked(true);
-        own.clip().inbound(&rig.platform.board, "pw", false);
+        rig.board.set_locked(true);
+        own.clip().inbound(&rig.board, "pw", false);
         assert_eq!(own.clip().held_text(), Some("pw"), "the text is held on the locked console");
         own.closed();
         assert_eq!(own.clip().held_text(), None, "the session's end took the held text with it");
@@ -1725,11 +1689,11 @@ mod tests {
         let (hooks, _peer) = rig.open();
         hooks.channel_open();
         rig.texts(0);
-        rig.platform.board.set_locked(true);
+        rig.board.set_locked(true);
         let seen = texts_until(&rig, 0, |seen| !seen.is_empty());
         assert_eq!(seen, vec![protocol::lock_notice(true)]);
         assert!(texts_after_a_while(&rig, 0).is_empty(), "exactly one notice");
-        rig.platform.board.set_locked(false);
+        rig.board.set_locked(false);
         assert_eq!(texts_until(&rig, 0, |seen| !seen.is_empty()), vec![protocol::lock_notice(false)]);
     }
 
@@ -1755,15 +1719,15 @@ mod tests {
         hooks.channel_open();
         rig.texts(0);
         hooks.input(br#"{"type":"clipboard-watch","on":true}"#);
-        rig.platform.board.set_read(PasteRead::Text { text: "from the mac".into(), concealed: false });
-        rig.platform.board.bump();
+        rig.board.set_read(PasteRead::Text { text: "from the mac".into(), concealed: false });
+        rig.board.bump();
         let seen = texts_until(&rig, 0, |seen| !seen.is_empty());
         assert_eq!(seen, vec![protocol::clipboard_notice("from the mac", false)]);
         hooks.input(br#"{"type":"clipboard-watch","on":false}"#);
-        let reads = rig.platform.board.reads();
-        rig.platform.board.bump();
+        let reads = rig.board.reads();
+        rig.board.bump();
         assert!(texts_after_a_while(&rig, 0).is_empty());
-        assert_eq!(rig.platform.board.reads(), reads, "no read while the page is not watching");
+        assert_eq!(rig.board.reads(), reads, "no read while the page is not watching");
     }
 
     /// Runs `f` on another thread and says whether it finished within 2 s (so a deadlock fails the
@@ -1784,15 +1748,15 @@ mod tests {
         hooks.channel_open();
         rig.texts(0);
         hooks.input(br#"{"type":"clipboard-watch","on":true}"#);
-        rig.platform.board.set_read(PasteRead::Text { text: "after the alert".into(), concealed: false });
-        rig.platform.board.hold_reads();
-        rig.platform.board.bump();
-        assert!(rig.platform.board.wait_for_blocked_read(), "the ticker never reached the read");
+        rig.board.set_read(PasteRead::Text { text: "after the alert".into(), concealed: false });
+        rig.board.hold_reads();
+        rig.board.bump();
+        assert!(rig.board.wait_for_blocked_read(), "the ticker never reached the read");
         // The user answers the alert through the very view this input comes from.
         let typed = Arc::clone(&hooks);
         assert!(finishes_quickly(move || typed.input(V_DOWN)), "input is stuck behind the blocked pasteboard read");
         assert_eq!(injected_vs(&rig.log), 1);
-        rig.platform.board.release_reads();
+        rig.board.release_reads();
         let seen = texts_until(&rig, 0, |seen| !seen.is_empty());
         assert_eq!(seen, vec![protocol::clipboard_notice("after the alert", false)]);
     }
@@ -1805,10 +1769,10 @@ mod tests {
             hooks.channel_open();
             rig.texts(0);
             hooks.input(br#"{"type":"clipboard-watch","on":true}"#);
-            rig.platform.board.set_read(PasteRead::Text { text: "stale".into(), concealed: false });
-            rig.platform.board.hold_reads();
-            rig.platform.board.bump();
-            assert!(rig.platform.board.wait_for_blocked_read(), "{stop}");
+            rig.board.set_read(PasteRead::Text { text: "stale".into(), concealed: false });
+            rig.board.hold_reads();
+            rig.board.bump();
+            assert!(rig.board.wait_for_blocked_read(), "{stop}");
             let same = Arc::clone(&hooks);
             let acted = if stop == "page wrote" {
                 finishes_quickly(move || same.input(&clipboard_message("from the page")))
@@ -1816,7 +1780,7 @@ mod tests {
                 finishes_quickly(move || same.input(br#"{"type":"clipboard-watch","on":false}"#))
             };
             assert!(acted, "{stop}");
-            rig.platform.board.release_reads();
+            rig.board.release_reads();
             assert!(texts_after_a_while(&rig, 0).is_empty(), "{stop}: the old text must not be sent");
         }
     }
@@ -1826,12 +1790,12 @@ mod tests {
         let rig = rig_polling();
         let (hooks, _peer) = rig.open();
         hooks.channel_open();
-        rig.platform.board.set_read(PasteRead::Text { text: "private".into(), concealed: false });
+        rig.board.set_read(PasteRead::Text { text: "private".into(), concealed: false });
         for _ in 0..10 {
-            rig.platform.board.bump();
+            rig.board.bump();
             std::thread::sleep(Duration::from_millis(12));
         }
-        assert_eq!(rig.platform.board.reads(), 0);
+        assert_eq!(rig.board.reads(), 0);
         assert_eq!(rig.texts(0), vec![protocol::lock_notice(false)], "only the lock state was sent");
     }
 
@@ -1840,17 +1804,17 @@ mod tests {
         let rig = rig();
         let (hooks, _peer) = rig.open();
         hooks.input(&clipboard_message("open"));
-        assert_eq!(rig.platform.board.writes(), vec![("open".to_string(), false)]);
-        rig.platform.board.set_locked(true);
+        assert_eq!(rig.board.writes(), vec![("open".to_string(), false)]);
+        rig.board.set_locked(true);
         hooks.input(&clipboard_message("secret"));
-        assert_eq!(rig.platform.board.writes().len(), 1, "nothing is written while locked");
+        assert_eq!(rig.board.writes().len(), 1, "nothing is written while locked");
     }
 
     #[test]
     fn locked_command_v_types_held_text_and_injects_no_v() {
         let rig = rig();
         let (hooks, _peer) = rig.open();
-        rig.platform.board.set_locked(true);
+        rig.board.set_locked(true);
         hooks.input(&clipboard_message("pw"));
         for key in [CMD_DOWN, V_DOWN, V_DOWN, V_UP, CMD_UP] {
             hooks.input(key);
@@ -1858,7 +1822,7 @@ mod tests {
         assert_eq!(rig.log.count("type_keys"), 1, "typed once, not per autorepeat: {:?}", rig.log.all());
         assert_eq!(injected_vs(&rig.log), 0, "the V was swallowed: {:?}", rig.log.all());
         assert!(rig.texts(0).is_empty());
-        assert!(rig.platform.board.writes().is_empty());
+        assert!(rig.board.writes().is_empty());
 
         // Multi-line text is not typed: the page is told, and V is not injected either.
         hooks.input(&clipboard_message("a\\nb"));
@@ -1874,7 +1838,7 @@ mod tests {
     fn locked_command_v_with_nothing_held_injects_v_and_says_so_once() {
         let rig = rig();
         let (hooks, _peer) = rig.open();
-        rig.platform.board.set_locked(true);
+        rig.board.set_locked(true);
         for key in [CMD_DOWN, V_DOWN, V_DOWN, V_DOWN, V_UP, CMD_UP] {
             hooks.input(key);
         }
@@ -1891,7 +1855,7 @@ mod tests {
                 hooks.input(key);
             }
         };
-        rig.platform.board.set_locked(true);
+        rig.board.set_locked(true);
         // Replacement.
         let (first, _) = rig.open();
         first.input(&clipboard_message("pw"));
@@ -1907,9 +1871,9 @@ mod tests {
         // Unlock, noticed by the ticker, then lock again.
         third.channel_open();
         third.input(&clipboard_message("pw"));
-        rig.platform.board.set_locked(false);
+        rig.board.set_locked(false);
         texts_until(&rig, 2, |seen| seen.contains(&protocol::lock_notice(false)));
-        rig.platform.board.set_locked(true);
+        rig.board.set_locked(true);
         texts_until(&rig, 2, |seen| seen.contains(&protocol::lock_notice(true)));
         paste(&third);
         assert_eq!(rig.log.count("type_keys"), 0, "unlocking dropped it");
@@ -1925,10 +1889,10 @@ mod tests {
         old.channel_open();
         rig.texts(0);
         rig.open();
-        rig.platform.board.set_locked(true);
+        rig.board.set_locked(true);
         old.input(&clipboard_message("late"));
         assert!(texts_after_a_while(&rig, 0).is_empty());
-        assert!(rig.platform.board.writes().is_empty(), "and its messages go nowhere");
+        assert!(rig.board.writes().is_empty(), "and its messages go nowhere");
     }
 
     #[test]
@@ -1940,7 +1904,7 @@ mod tests {
     fn release_and_a_closed_channel_forget_a_held_command() {
         let rig = rig();
         let (hooks, _peer) = rig.open();
-        rig.platform.board.set_locked(true);
+        rig.board.set_locked(true);
         hooks.input(&clipboard_message("pw"));
         let stuck_command_then = |forget: &dyn Fn()| {
             hooks.input(CMD_DOWN);
