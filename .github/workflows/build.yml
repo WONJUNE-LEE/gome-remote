@@ -85,7 +85,7 @@ jobs:
             fs.writeFileSync("r-import.sh", run("Import the Mac signing certificate"));
             fs.writeFileSync("r-build.sh", run("Build and sign"));
             fs.writeFileSync("r-check.sh", run("Check the Mac app inside the update file"));
-            fs.writeFileSync("r-upload.sh", run("Upload into the draft release").replace(/^.*gh release upload.*$/m, "ls -l out"));
+            fs.writeFileSync("r-upload.sh", run("Upload into the draft release").replace(/^.*release upload.*$/m, "ls -l out"));
           '
           if [ "$RUNNER_OS" = "macOS" ]; then
             eval "$(scripts/make-mac-signing-cert.sh 2> /dev/null)"
