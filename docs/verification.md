@@ -66,32 +66,18 @@ npm run build     # vite build
 - **Operations (D7)**, `test/ops.test.js`: the generated configuration has the new schema
   and no token; the example targets are valid; the default socket is outside `/tmp` while
   the unit sets `PrivateTmp=true`.
-- **Desktop shell (D4)**, `test/desktop.test.js`, `test/preload.test.js`,
-  `test/address.test.js`: address validation and storage; the legacy `vault.enc` deleted;
-  window security flags; bridge calls accepted only from the gateway origin in the top
-  frame; address-page channels only from the local page; navigation and new-window
-  blocking; an unreachable gateway lands on the address page; the address page's own
-  script is run against the URL `main.cjs` really loads (unreachable state, retry, a
-  rejected save without Electron's error prefix); showing the address page closes the
-  Mac Remote menu and leaves fullscreen; `--smoke-test`
-  checks the page and bridge (version 6) and cannot hang; fullscreen and F11 serialization;
-  Mac menu states; `remote:key-lock`
-  (Windows only, focus, origin, user-gesture scripts, 2 s guard, native full screen untouched).
-- **Desktop auto-update**, `test/desktop.test.js` (updater part) and
-  `test/desktop-release.test.js`: against a stand-in `electron-updater`, the updater is off
-  when unpackaged and in the smoke test; a packaged app checks once 30 s after start and
-  every 6 hours, downloads and installs on quit; background errors are logged, never shown;
-  the manual check (from the page's settings menu) reports up to date, a download, null and
-  an error (with the window as parent); the Mac restart entry is hidden until
-  `update-downloaded` and then calls `quitAndInstall` (the menu is rebuilt and keeps the
-  viewer state); a missing or broken `electron-updater` never keeps the app
-  from starting. The release
-  test checks `package.json` (exact pins, draft publish to this repository, `identity: null`,
-  `afterSign`), `scripts/mac-sign.cjs` with a recording `codesign` (nothing without the
-  variables, one variable alone fails, sign then strict verify then the requirement, a
-  failing `codesign` fails) and parses `.github/workflows/release.yml`: the job chain, the
-  rights of each job, the tag check, the Mac secret check and keychain cleanup, the
-  completeness check before the release is published, and that no step prints a secret.
+- **Desktop shell (D4)**, `cargo test` in `desktop/`: address validation and the saved file;
+  only the local address page and the gateway's origin are recognised; which calls each of
+  the two may make; clipboard refusals, the 64 KiB cap and option checking; the Windows key
+  capture's decisions (on every system) and, on the Windows runner, the real keyboard hook
+  with injected Win+V and Alt+Tab. The page and bridge (version 7) are checked in the built
+  app by `--smoke-test` (below).
+- **Desktop release**, `test/desktop-release.test.js`: the version comes from
+  `package.json`; the updater's endpoint and key; `scripts/latest-json.mjs`; and, parsed from
+  `.github/workflows/release.yml`, the job chain, the rights of each job, the tag check, the
+  Mac secret check and keychain cleanup, the completeness check before the release is
+  published, and that no step prints a secret. The updater itself (Tauri's plugin) has no
+  automated test.
 - **UI (D6)**, `test/browser-api.test.js`, `test/tiles.test.js`,
   `test/viewer-flow.test.js`, `test/viewer-invariants.test.js`,
   `test/resolution.test.js` (자동 해상도, 구 앱 호환): same-origin requests
@@ -178,18 +164,12 @@ npm run build     # vite build
   MagicDNS device name, and it does not scan git history; checking history is a separate
   one-off step before publishing.
 
-On Linux CI also runs `xvfb-run -a npx electron . --no-sandbox --smoke-test --user-data-dir=...`:
-the real Electron opens the local address page with a throwaway data directory and no
-network, and exits 0 only if the page, its title and both preload bridges are as expected.
-`--no-sandbox` is needed because the runner's Electron lacks a configured setuid sandbox.
+CI also runs the built app with `--smoke-test` on Linux (under `xvfb-run`), Windows and
+macOS: it opens the local address page with a throwaway data directory and no network, and
+exits 0 only if the page, its title and both bridges are as expected.
 
 `.github/workflows/release.yml` (tags `v*`) runs `npm test` and `npm run check` on every
-platform before it builds, so it runs the same tests, including the updater and release tests
-above, and the same smoke test on Linux.
-
-Not covered by automation: the browser rendering on a real screen, real
-guacd with real GNOME Remote Desktop or macOS Screen Sharing. Those are the
-pre-tests and V-checks below.
+platform before it builds.
 
 ## Pre-tests (spec section 3)
 
@@ -489,15 +469,12 @@ Spec §6 device list, verbatim:
    lock delay) Cmd+V pastes normally and types nothing; right after unlock, pasting the same
    text again pastes it (not the older pasteboard content). Not yet run.
 4. Windows, windowed AND full screen: Win+V / Win+C / Win+A reach the Mac; a bare Win tap does
-   not open Start; an Escape tap reaches the Mac; F11 toggles native full screen while locked;
-   hold-Escape releases the lock (notice shown) and a click on the remote view takes it again;
-   negative: after clicking another app, after minimising the window, and after hold-Escape,
-   Win / Alt+Tab / Win+D work in Windows as usual; Win+L locks Windows (expected). After
-   clicking back into the app window, Win+V reaches the Mac again (focus re-lock). If the
-   Windows key is not captured, open DevTools (if available) or note it: the page logs
-   `key lock: <reason>` through console.warn. Not yet run.
-4b. Mac client app: Cmd+Q / Cmd+W / Cmd+H act on the local app as in 0.3.2 (no lock on Mac
-   clients). Not yet run.
+   not open Start; Alt+Tab, Alt+Esc, Ctrl+Esc and Alt+F4 reach the Mac; F11 toggles native full
+   screen while the keys are captured; negative: after clicking another app or minimising the
+   window, Win / Alt+Tab / Win+D work in Windows as usual and no key stays held on the Mac;
+   Win+L locks Windows (expected). After clicking back into the app window, Win+V reaches the
+   Mac again. Not yet run.
+4b. Mac client app: Cmd+Q / Cmd+H act on the local app (no capture on Mac clients). Not yet run.
 5. 클립보드 붙여넣기 pastes on the Mac (windowed, and after hold-Escape). Not yet run.
 6. VNC and Ubuntu RDP: both directions, Korean text, multi-line text with no ping-pong.
    Not yet run.
@@ -510,15 +487,13 @@ Rehearsal checks added by the implementation (all not yet run):
 - Console lock signal. The agent's `lock` notice (from `IOConsoleLocked`) is false while the
   display is only asleep within the lock delay and true at the lock screen. Not yet run.
 - Windows Clipboard History. Whether the `ExcludeClipboardContentFromMonitorProcessing` mark
-  the app writes for Mac-concealed text keeps Mac-copied text out of Win+V history, through
-  Electron 44's `application/osclipboard` formats; if it does not, README's residual risk
-  stands. Not yet run.
-- Windows/Linux top bar (needs a Windows run). The page's bar is the title bar: the bar and the
-  caption buttons stay usable while the Windows-key lock is on; dragging by the bar moves the
-  window; double-click maximises; F11 hides the bar; the caption button colours (40px overlay)
-  follow list, session and dark mode; there is no application menu. Not yet run.
-- Menu F11 against page F11 under keyboard lock (Mac only). With the lock held, F11 (handled by the page,
-  which asks main for the native toggle) and the menu's View → 전체 화면 each toggle native full
+  the app writes for Mac-concealed text keeps Mac-copied text out of Win+V history; if it
+  does not, README's residual risk stands. Not yet run.
+- Windows top bar (needs a Windows run). The page's bar is the title bar: the bar and the
+  caption buttons stay usable while the Windows keys are captured; dragging by the bar moves
+  the window; double-click maximises; the window resizes at its edges and a maximised window
+  leaves the taskbar free; F11 hides the bar; there is no application menu. Not yet run.
+- Mac F11 (Mac only). The F11 key and the menu's View → 전체 화면 each toggle native full
   screen once and do not toggle it twice. Not yet run.
 - The bar's 붙여넣기 button on Windows. 클립보드 붙여넣기 from the bar button reads the freshly
   copied Windows clipboard even though focus was in the menu (the focus timing and the single
@@ -598,7 +573,7 @@ gateway already updated:
 - Quit the app: no `gome-remote-tsnet` process is left. Updating to a later version works.
 - Windows: no console window appears, and a loopback ICE connection to the Mac (agent) works
   (so far measured on Linux only). Record whether a firewall prompt appears.
-- Linux AppImage: 다시 시작해서 업데이트 brings the app back (the single-instance lock could
-  race with the relaunch).
+- Updates (0.6.0 onwards): 다시 시작해서 업데이트 installs and brings the app back on Windows
+  and on the Mac; a downloaded update is installed when the app is quit.
 - Mac: the Local Network prompt appears with its text, and the signed app passes
-  `codesign --verify --deep --strict` with the helper in `Contents/Resources`.
+  `codesign --verify --deep --strict` with the helper in `Contents/MacOS`.

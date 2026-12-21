@@ -38,7 +38,7 @@ sends a password or a token: the gateway decides from your Tailscale login.
 ## How it works
 
 ```text
-Windows/Mac/Linux app (a thin window with its own Tailscale node, gome-remote-<computer>)
+Windows or Mac app (a thin window with its own Tailscale node, gome-remote-<computer>)
 or a browser on a device that runs Tailscale
   -> Tailscale HTTPS (Serve adds the Tailscale-User-Login header)
   -> gateway on a unix socket  (checks login and Origin, serves the UI, issues tickets)
@@ -300,9 +300,12 @@ self-signed certificate on loopback. It is a per-target choice, never global.
 
 Download the installer for your system from the
 [latest GitHub Release](https://github.com/WONJUNE-LEE/gome-remote/releases/latest): the
-Windows `.exe`, the Mac `.dmg` or the Linux `.AppImage`. You can also build them
-yourself (`npm run dist -- --win`, `--mac`, `--linux` on the matching OS, with Go installed;
-artifacts land in `release/`).
+Windows `.exe` (x64, installs for the current user) or the Mac `.dmg` (Apple Silicon,
+macOS 14 or later). The app is a [Tauri](https://tauri.app) window around the system's own
+WebView (WebView2 on Windows, which the installer adds if it is missing; WebKit on the Mac).
+You can also build it yourself: `npm ci && npm run dist` on the matching OS, with Rust and
+Go installed; the installers land in `desktop/target/release/bundle/`. There is no Linux
+app; use a browser.
 
 The device does not need Tailscale: the app brings its own node.
 
@@ -310,13 +313,17 @@ The first install is manual, and neither build is signed by Microsoft or Apple, 
 the first-launch prompt (do not disable Gatekeeper or SmartScreen globally):
 
 - Windows: SmartScreen shows "Windows protected your PC". Choose **More info → Run anyway**.
-- Mac (Apple Silicon only; the disk image is an arm64 build): the app is signed with a
-  self-signed certificate, which macOS does not trust. On macOS 15 and later, try to open the
-  app once, then go to **System Settings → Privacy & Security** and choose **Open Anyway**
-  (right-click → Open no longer skips the check there). On older macOS, right-click the app
-  and choose **Open**.
+- Mac: the app is signed with a self-signed certificate, which macOS does not trust. On
+  macOS 15 and later, try to open the app once, then go to **System Settings → Privacy &
+  Security** and choose **Open Anyway** (right-click → Open no longer skips the check there).
+  On older macOS, right-click the app and choose **Open**.
 
-After that, updates arrive by themselves. The packaged app looks for a new release shortly
+Coming from 0.5.x (the Electron app): it does not update itself to this one. Quit it, on
+Windows uninstall it, and install the new version by hand once. The new app uses the same
+data directory (`%APPDATA%\gome-remote`, `~/Library/Application Support/gome-remote`), so
+the server address and the Tailscale login stay.
+
+After that, updates arrive by themselves. The installed app looks for a new release shortly
 after it starts and then every 6 hours, and downloads it in the background. It never
 restarts on its own, because you may be in a remote session. The update is installed when
 you quit the app, or right away with **다시 시작해서 업데이트** in the settings menu (the
@@ -337,8 +344,7 @@ On a Mac, allow the **Local Network** prompt: it lets the node connect directly 
 on the same network instead of through a relay. Starting the app a second time brings the
 open window to the front. Change the
 address later from **서버 주소 바꾸기** in the settings menu (on the Mac also in the 원격 menu). If the gateway cannot be
-reached the app shows the address page again. On first launch the app deletes the `vault.enc`
-that 0.1.x versions left in its data directory.
+reached the app shows the address page again.
 
 Open the same address in a browser for the identical screen. A browser has no node of its
 own, so that device must run Tailscale.
@@ -351,12 +357,12 @@ own, so that device must run Tailscale.
   전체 화면 and a red **연결 끊기**. The bar sits above the picture, never over it, and hides
   in full screen; F11 toggles full screen locally (on Windows also while the keyboard is
   captured); Escape stays a remote key on a tap.
-- In the Windows and Linux app the bar is the window's title bar: drag it to move the
-  window; minimise, maximise and close are the system's own buttons at its right end. There
-  is no menu bar. The Mac app keeps its normal title bar and its **원격** menu (해상도, 텍스트 입력, 클립보드 붙여넣기, 다시 연결, 연결 끊기) and **View → 전체 화면**.
-  The bar comes with the gateway page: update the gateway before (or with) the app. A
-  Windows or Linux app of this version showing an older gateway page has no menu bar and
-  no bar to drag the window by.
+- In the app the bar is the window's title bar: drag it to move the window. On Windows the
+  page draws minimise, maximise and close at its right end, and there is no menu bar. On the
+  Mac the traffic lights sit over its left end; the **원격** menu (해상도, 텍스트 입력,
+  클립보드 붙여넣기, 다시 연결, 연결 끊기) and **View → 전체 화면** stay.
+  The bar comes with the gateway page: update the gateway before the app. A 0.6.0 app
+  showing an older gateway page has no window buttons on Windows and nothing to drag.
 - **기기 추가** (above the list) and each row's **⋯** add, rename, re-key and delete devices;
   see [Add and manage devices](#add-and-manage-devices). The app sends a password or agent
   key once and never shows it again.
@@ -415,15 +421,13 @@ own, so that device must run Tailscale.
   agent's memory only and is never written to the Mac pasteboard; it is dropped on unlock and
   at session end. One trailing line break is dropped; text with a line break inside is refused
   with a notice. VNC sessions have no such special case.
-- Windows key (desktop app on Windows): while a remote view is shown and the app window has the
-  focus, the app captures the keyboard, windowed or full screen, so Win+V, Win+C and the bare
-  Windows key go to the Mac as Option (Alt is Command, so Alt+V pastes; Alt+Tab, Win+D and the like go to the Mac too). A short
-  notice says so when it starts. Leave with the mouse (clicking another window or switching
-  away releases it) or hold Escape for about 1.5 seconds, which releases it with a notice;
-  click the remote view to take it again (a tap on Escape stays a remote key). F11 still
-  toggles full screen while it is held. Win+L and Ctrl+Alt+Del stay with Windows. If the
-  keyboard capture is refused, the session works without it. The Mac and Linux apps and
-  browsers are unchanged: no capture, F11 (and on the Mac **View → 전체 화면**) is plain full screen.
+- Windows key (desktop app on Windows): while the page has key capture on (a remote view
+  with the focus), the app takes these with a low-level keyboard hook before Windows acts on
+  them, and hands them to the page: the Windows keys, every key while a Windows key is held,
+  Tab, Escape, F4 and Space while Alt is held, and Escape while Ctrl is held. So Win+V, Win+D,
+  Alt+Tab and the bare Windows key go to the remote machine (on the Mac the Windows key is
+  Option and Alt is Command). Clicking another window releases them. F11 still toggles full
+  screen. Win+L and Ctrl+Alt+Del stay with Windows. The Mac app and browsers have no capture.
 - Korean text over Mac (VNC): whether macOS Screen Sharing carries Korean and emoji in the
   clipboard is not yet measured (see `docs/verification.md`); until it is, assume Latin-1 text
   only on that path. The Mac agent carries Unicode; Ubuntu (RDP) with Korean is also still to be checked.
@@ -492,38 +496,52 @@ npm ci
 npm test          # unit and integration tests
 npm run check     # TypeScript
 npm run build     # UI into dist/
-npm run build:tsnet   # the app's Tailscale helper into tsnet/bin (needs Go)
-npm start         # the desktop app (Electron)
+npm run build:tsnet   # the app's Tailscale helper into desktop/binaries (needs Go)
+npm start         # the desktop app (needs Rust; builds the helper first)
 ```
 
-The helper's source is in `tsnet/` (`go vet ./...` there). `GO=/path/to/go`
-names a Go that is not on `PATH`. The app does not start the helper for a gateway on
-`http://127.0.0.1`.
+The desktop app is in `desktop/` (Rust, Tauri 2); the helper's source is in `tsnet/`
+(`go vet ./...` there). `GO=/path/to/go` names a Go that is not on `PATH`. In `desktop/`,
+after `npm run build:tsnet`:
 
-CI also starts the real Electron on the local address page (`electron . --smoke-test`,
-Linux runner) and fails unless the page and the bridge, version 6, are as expected. The
-updater is off in that run.
+```sh
+cargo test --locked                    # on Windows this drives the real keyboard hook
+cargo clippy --locked --all-targets -- -D warnings && cargo fmt --check
+# The Windows code from Linux (needs cargo-xwin):
+npm run build:tsnet --prefix .. -- x86_64-pc-windows-msvc
+cargo xwin clippy --locked --target x86_64-pc-windows-msvc --all-targets -- -D warnings
+```
+
+Linux is for development only. It needs `libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev
+libxdo-dev`. The app does not start the helper for a gateway on `http://127.0.0.1`; on
+Linux, restart the app once after entering such an address.
+
+`gome-remote --smoke-test` starts the built app hidden on the address page, with a
+throwaway data directory and no network, and exits 0 only if the page and the bridge,
+version 7, are as expected. CI runs it on Linux (under `xvfb-run`), Windows and macOS.
 
 ### Releasing the desktop app
 
-An app with bridge version 6 (its own Tailscale node) needs a gateway page that knows
-`mediaRelay`, or the Mac (agent) does not connect. Update the gateway first, then release
-the app. Older apps and browsers keep working with the new page.
+An app with bridge version 7 needs a gateway page that draws the window's title bar (and,
+for the Windows key, turns on key capture). Update the gateway first, then release the app.
+Browsers keep working with the new page.
 
 1. Raise `version` in `package.json` (and `package-lock.json`; `npm version X.Y.Z --no-git-tag-version`
-   does both) and merge it to `main`.
+   does both) and merge it to `main`. The app takes its version from there.
 2. Tag the merge commit `vX.Y.Z` and push the tag. `.github/workflows/release.yml` fails unless the
-   tag is `v` plus the `package.json` version, builds Windows, Mac and Linux, uploads them into one
-   draft release, and publishes it only when `latest.yml`, `latest-mac.yml`, `latest-linux.yml`,
-   the installers, and a `<name>.blockmap` for every `.exe` and `.zip` are all attached (the
-   updater fetches `<zip url>.blockmap`, so `package.json` sets Mac artifact names without a
-   space). Installed apps never see a half-filled release.
-3. The Mac job needs the repository secrets `MAC_SIGN_P12_BASE64` and `MAC_SIGN_P12_PASSWORD`
+   tag is `v` plus the `package.json` version, builds Windows and Mac, uploads them into one
+   draft release, writes `latest.json` (what installed apps read) and publishes the release
+   only when `latest.json`, the `.exe`, the `.dmg`, the Mac `.app.tar.gz` and the two `.sig`
+   files are all attached. Installed apps never see a half-filled release.
+3. Updates are signed with the Tauri updater key, repository secrets
+   `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`; the public half is in
+   `desktop/tauri.conf.json`. Installed apps accept no update signed with another key, so
+   keep a copy of the private key somewhere safe.
+4. The Mac job needs the repository secrets `MAC_SIGN_P12_BASE64` and `MAC_SIGN_P12_PASSWORD`
    (it fails without them rather than ship an unsigned Mac build). Make them once with
    `scripts/make-mac-signing-cert.sh --keep <private directory>`, which prints both values,
-   and keep the `.p12` safe. Every release must be signed by this same certificate (20 years):
-   macOS installs an update only if it is signed like the app it replaces. If the certificate
-   is lost or replaced, Mac users have to install the next version by hand once.
+   and keep the `.p12` safe. Sign every release with this same certificate (20 years):
+   macOS keeps what the user allowed the app (the local network) only for the same signer.
 
 The Mac agent (`agent/mac`) uses macOS frameworks and builds only on a Mac:
 
@@ -541,8 +559,9 @@ verification runs of section 8 of the agent spec.
 `npm test` runs a real gateway on a real unix socket with an independent guacd wire
 fixture: login and Origin checks, ticket rules, credential injection, refusal of client
 credentials, stale-socket recovery, the credentials file's mode and ownership checks,
-`set-credential`'s prompts and atomic write, the desktop shell's origin checks, the UI's
-API layer, and that the public tree holds only placeholder identifiers. It does not
+`set-credential`'s prompts and atomic write, the UI's API layer, the release workflow, and
+that the public tree holds only placeholder identifiers. The desktop shell's origin checks
+are `cargo test` in `desktop/`. It does not
 control a real Windows or Mac machine; see [`docs/verification.md`](docs/verification.md).
 
 To run everything locally, write a development configuration with a loopback origin and
