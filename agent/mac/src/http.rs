@@ -445,10 +445,6 @@ mod tests {
         let reply = post(&r, GOOD_BODY);
         assert_eq!(reply.status, 403);
         assert_eq!(serde_json::from_str::<Value>(&reply.body).unwrap()["code"], "permission");
-        *fake.gate.lock().unwrap() = Some(Gate::Locked);
-        let reply = post(&r, GOOD_BODY);
-        assert_eq!(reply.status, 423);
-        assert_eq!(serde_json::from_str::<Value>(&reply.body).unwrap()["code"], "locked");
     }
 
     #[test]

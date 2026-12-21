@@ -10,7 +10,7 @@ use crate::peer::{PeerHandle, PeerHooks, PeerParams};
 use crate::protocol::{self, InputMsg};
 use crate::size::{bitrate_cap, fit_to_display, Size};
 use crate::slot::{Closer, Slot};
-use crate::status::{screen_of, Accessibility, DisplayState, Status, REFUSE_WHEN_LOCKED};
+use crate::status::{screen_of, Accessibility, DisplayState, Status};
 use std::any::Any;
 use std::collections::VecDeque;
 use std::net::IpAddr;
@@ -94,8 +94,6 @@ struct Core {
     /// the peers' hooks and the slot do not. Holds whether the capture may be running.
     /// Taken before `lifecycle` or the slot, never while holding either.
     capture_on: Mutex<bool>,
-    /// Whether a locked screen refuses a session (P1's switch, `REFUSE_WHEN_LOCKED`).
-    refuse_when_locked: bool,
     /// How often a session's ticker looks at the lock and the pasteboard (`clipboard::POLL`).
     poll: Duration,
 }
@@ -137,23 +135,17 @@ pub struct Sessions {
 
 impl Sessions {
     pub fn new(parts: Parts) -> Sessions {
-        Sessions::with_lock_policy(parts, REFUSE_WHEN_LOCKED)
+        Sessions::with_poll(parts, clipboard::POLL)
     }
 
-    /// `new` with P1's lock-screen switch given, so both of its values can be exercised.
-    fn with_lock_policy(parts: Parts, refuse_when_locked: bool) -> Sessions {
-        Sessions::with_options(parts, refuse_when_locked, clipboard::POLL)
-    }
-
-    /// `with_lock_policy` with the clipboard ticker's period given too, so a test need not wait 300 ms.
-    fn with_options(parts: Parts, refuse_when_locked: bool, poll: Duration) -> Sessions {
+    /// `new` with the clipboard ticker's period given, so a test need not wait 300 ms.
+    fn with_poll(parts: Parts, poll: Duration) -> Sessions {
         Sessions {
             core: Arc::new(Core {
                 parts,
                 slot: Slot::default(),
                 lifecycle: Mutex::new(()),
                 capture_on: Mutex::new(false),
-                refuse_when_locked,
                 poll,
             }),
         }
@@ -577,9 +569,9 @@ impl Backend for Sessions {
     fn start_session(&self, request: SessionRequest) -> Result<String, SessionFailure> {
         let core = &self.core;
         let parts = &core.parts;
-        // Only permission and (by P1's choice) a locked screen refuse. A black-frame suspicion
-        // and a stale `lastCaptureAt` do not: a session is how they are cleared.
-        self.status().gate(core.refuse_when_locked).map_err(SessionFailure::Gate)?;
+        // Only a missing permission refuses. A black-frame suspicion and a stale `lastCaptureAt`
+        // do not: a session is how they are cleared.
+        self.status().gate().map_err(SessionFailure::Gate)?;
         let wake = parts.platform.wake_display();
         let display_px = parts.platform.native_pixels().unwrap_or(FALLBACK_DISPLAY);
         let size = fit_to_display(request.size, display_px);
@@ -811,20 +803,15 @@ mod tests {
     }
 
     fn rig() -> Rig {
-        build_rig(None, clipboard::POLL)
+        build_rig(clipboard::POLL)
     }
 
     /// An agent whose sessions look at the lock and the pasteboard every few milliseconds.
     fn rig_polling() -> Rig {
-        build_rig(None, Duration::from_millis(5))
+        build_rig(Duration::from_millis(5))
     }
 
-    /// An agent whose lock-screen switch is set by the test instead of by P1's constant.
-    fn rig_with_lock_policy(refuse_when_locked: bool) -> Rig {
-        build_rig(Some(refuse_when_locked), clipboard::POLL)
-    }
-
-    fn build_rig(lock_policy: Option<bool>, poll: Duration) -> Rig {
+    fn build_rig(poll: Duration) -> Rig {
         let log = Arc::new(Log::default());
         let capture = Arc::new(FakeCapture {
             log: log.clone(),
@@ -868,11 +855,7 @@ mod tests {
             input: Box::new(FakeInput(log.clone())),
             accept,
         };
-        let agent = match lock_policy {
-            None if poll == clipboard::POLL => Sessions::new(parts),
-            None => Sessions::with_options(parts, REFUSE_WHEN_LOCKED, poll),
-            Some(refuse) => Sessions::with_options(parts, refuse, poll),
-        };
+        let agent = Sessions::with_poll(parts, poll);
         Rig { agent, log, capture, platform, peers, queues, params }
     }
 
@@ -927,34 +910,14 @@ mod tests {
     }
 
     #[test]
-    fn with_the_switch_on_a_locked_screen_refuses_with_locked_and_permission_wins_over_it() {
-        let rig = rig_with_lock_policy(true);
-        rig.platform.locked.store(true, SeqCst);
-        assert_eq!(refused(rig.agent.start_session(rig.offer())), Gate::Locked);
-        rig.platform.screen.store(false, SeqCst);
-        assert_eq!(refused(rig.agent.start_session(rig.offer())), Gate::Permission);
-        assert!(rig.log.all().is_empty());
-    }
-
-    #[test]
-    fn with_the_switch_off_a_locked_screen_starts_a_session_and_permission_still_refuses() {
-        let rig = rig_with_lock_policy(false);
+    fn a_locked_screen_starts_a_session_and_permission_still_refuses() {
+        let rig = rig();
         rig.platform.locked.store(true, SeqCst);
         assert!(rig.agent.status().locked, "the status still reports the lock");
         assert!(rig.agent.start_session(rig.offer()).is_ok(), "a locked screen refused the session");
         rig.settle(|log| log.count("start") == 1);
         rig.platform.screen.store(false, SeqCst);
         assert_eq!(refused(rig.agent.start_session(rig.offer())), Gate::Permission);
-    }
-
-    #[test]
-    fn the_agent_is_built_with_the_p1_switch_as_it_stands() {
-        // Whichever way P1 sets `REFUSE_WHEN_LOCKED`, `Sessions::new` must pass it on.
-        let rig = rig();
-        rig.platform.locked.store(true, SeqCst);
-        let result = rig.agent.start_session(rig.offer());
-        assert_eq!(result.is_err(), REFUSE_WHEN_LOCKED, "Sessions::new must pass the constant on");
-        assert!(result.is_ok(), "P1 (2026-10-16): the lock screen is unlocked through the agent");
     }
 
     #[test]

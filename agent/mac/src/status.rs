@@ -1,12 +1,6 @@
 //! The agent's status (spec D5): enumerations and a timestamp, nothing about screen content.
 use std::fmt::Write as _;
 
-/// P1's switch. The lock-screen pre-test passed on the owner's Mac on 2026-10-16 (the agent
-/// captured the lock screen and typed into the password field), so a locked screen does not
-/// refuse a session: the Mac is unlocked through the agent. `LOCKED_TILE_ENABLED` in
-/// `src/tiles.ts` is the page's half of the same switch.
-pub const REFUSE_WHEN_LOCKED: bool = false;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Screen {
     Granted,
@@ -41,19 +35,16 @@ pub struct Status {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Gate {
     Permission,
-    Locked,
 }
 impl Gate {
     pub fn code(self) -> &'static str {
         match self {
             Gate::Permission => "permission",
-            Gate::Locked => "locked",
         }
     }
     pub fn http_status(self) -> u16 {
         match self {
             Gate::Permission => 403,
-            Gate::Locked => 423,
         }
     }
 }
@@ -71,13 +62,10 @@ pub fn screen_of(permission_granted: bool, suspect: bool) -> Screen {
 }
 
 impl Status {
-    pub fn gate(&self, refuse_when_locked: bool) -> Result<(), Gate> {
+    pub fn gate(&self) -> Result<(), Gate> {
         // `Suspect` still lets a session start: a session is how the suspicion is cleared.
         if self.screen == Screen::Denied || self.accessibility == Accessibility::Denied {
             return Err(Gate::Permission);
-        }
-        if self.locked && refuse_when_locked {
-            return Err(Gate::Locked);
         }
         Ok(())
     }
@@ -157,10 +145,10 @@ mod tests {
     fn missing_permissions_refuse_sessions_with_the_permission_code() {
         let mut s = healthy();
         s.screen = Screen::Denied;
-        assert_eq!(s.gate(true), Err(Gate::Permission));
+        assert_eq!(s.gate(), Err(Gate::Permission));
         let mut s = healthy();
         s.accessibility = Accessibility::Denied;
-        assert_eq!(s.gate(false), Err(Gate::Permission));
+        assert_eq!(s.gate(), Err(Gate::Permission));
         assert_eq!(Gate::Permission.code(), "permission");
         assert_eq!(Gate::Permission.http_status(), 403);
     }
@@ -177,24 +165,15 @@ mod tests {
     fn a_suspect_screen_still_allows_a_session_so_it_can_recover() {
         let mut s = healthy();
         s.screen = Screen::Suspect;
-        assert_eq!(s.gate(true), Ok(()));
+        assert_eq!(s.gate(), Ok(()));
     }
 
+    /// The lock screen is used through the agent (owner, 2026-10-16); the status still reports it.
     #[test]
-    fn p1_chose_to_unlock_through_the_agent() {
+    fn a_locked_screen_does_not_refuse_a_session() {
         let mut s = healthy();
         s.locked = true;
-        assert_eq!(s.gate(REFUSE_WHEN_LOCKED), Ok(()));
-    }
-
-    #[test]
-    fn locked_refuses_only_while_the_p1_switch_says_so() {
-        let mut s = healthy();
-        s.locked = true;
-        assert_eq!(s.gate(true), Err(Gate::Locked));
-        assert_eq!(s.gate(false), Ok(()));
-        assert_eq!(Gate::Locked.code(), "locked");
-        assert_eq!(Gate::Locked.http_status(), 423);
+        assert_eq!(s.gate(), Ok(()));
     }
 
     #[test]
@@ -202,8 +181,8 @@ mod tests {
         // The session start wakes the display (spec D3); no display at all fails later, in capture.
         let mut s = healthy();
         s.display = DisplayState::Asleep;
-        assert_eq!(s.gate(true), Ok(()));
+        assert_eq!(s.gate(), Ok(()));
         s.display = DisplayState::None;
-        assert_eq!(s.gate(true), Ok(()));
+        assert_eq!(s.gate(), Ok(()));
     }
 }
