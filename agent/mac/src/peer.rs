@@ -4,6 +4,7 @@
 //! source addresses, bandwidth estimation, a 10 s idle close, and the release hook.
 use crate::bitrate::estimator_restart;
 use crate::frame::{EncodedFrame, FrameTarget};
+use crate::http::SessionFailure;
 use crate::log_limit::LogLimiter;
 use crate::protocol::NOTICE_REPLACED;
 use crate::silence::{Silence, RELEASE_AFTER};
@@ -297,16 +298,23 @@ fn new_rtc(params: &PeerParams) -> Rtc {
 }
 
 /// Handles an SDP offer: returns the answer and a handle to feed frames and close the peer.
-pub fn accept(offer_sdp: &str, params: PeerParams, hooks: Arc<dyn PeerHooks>) -> Result<(String, PeerHandle)> {
-    let offer = prepare_offer(offer_sdp)?;
+pub fn accept(
+    offer_sdp: &str,
+    params: PeerParams,
+    hooks: Arc<dyn PeerHooks>,
+) -> std::result::Result<(String, PeerHandle), SessionFailure> {
+    let offer = prepare_offer(offer_sdp).map_err(|e| SessionFailure::BadOffer(format!("{e:#}")))?;
     let mut rtc = new_rtc(&params);
 
     // The media socket is bound to the tailnet address, which is also the only host candidate.
     let socket = UdpSocket::bind(SocketAddr::new(params.bind_ip, 0))?;
     let local = socket.local_addr()?;
     set_socket_buffers(&socket, SOCKET_BUFFER);
-    rtc.add_local_candidate(Candidate::host(local, "udp").map_err(|e| anyhow!("candidate: {e:?}"))?);
-    let answer = rtc.sdp_api().accept_offer(offer).map_err(|e| anyhow!("accept_offer: {e:?}"))?;
+    rtc.add_local_candidate(
+        Candidate::host(local, "udp").map_err(|e| SessionFailure::Internal(format!("candidate: {e:?}")))?,
+    );
+    let answer =
+        rtc.sdp_api().accept_offer(offer).map_err(|e| SessionFailure::BadOffer(format!("accept_offer: {e:?}")))?;
     let answer_sdp = answer.to_sdp_string();
 
     let (tx, rx) = sync_channel::<Msg>(QUEUE_CAPACITY);
@@ -761,6 +769,17 @@ mod tests {
         };
         let (_answer, handle) = accept(&offer, params, Arc::new(Quiet)).expect("an answer");
         handle.close();
+    }
+
+    #[test]
+    fn a_socket_that_cannot_be_bound_is_not_the_offers_fault() {
+        let params = PeerParams {
+            bind_ip: "192.0.2.1".parse().unwrap(), // a documentation address: no host has it
+            initial_bitrate: 6_000_000,
+            desired_bitrate: 12_000_000,
+        };
+        let result = accept(&browser_like_offer(""), params, Arc::new(Quiet));
+        assert!(matches!(result, Err(SessionFailure::Internal(_))));
     }
 
     // ---- a whole session against a second str0m playing the browser ----

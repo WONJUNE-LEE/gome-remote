@@ -61,7 +61,7 @@ pub trait Platform: Send + Sync + 'static {
 }
 
 pub type Accept =
-    Box<dyn Fn(&str, PeerParams, Arc<dyn PeerHooks>) -> anyhow::Result<(String, PeerHandle)> + Send + Sync>;
+    Box<dyn Fn(&str, PeerParams, Arc<dyn PeerHooks>) -> Result<(String, PeerHandle), SessionFailure> + Send + Sync>;
 
 pub struct Parts {
     pub bind: IpAddr,
@@ -573,8 +573,7 @@ impl Backend for Sessions {
             ticking: AtomicBool::new(false),
         });
         // The offer is accepted before anything else changes: a bad offer must not end a good session.
-        let (answer, peer) = (parts.accept)(&request.sdp, params, hooks.clone())
-            .map_err(|e| SessionFailure::BadOffer(format!("{e:#}")))?;
+        let (answer, peer) = (parts.accept)(&request.sdp, params, hooks.clone())?;
         // Known before the session is installed, so no hook can find it missing.
         let _ = hooks.peer.set(peer.clone());
         {
@@ -803,7 +802,7 @@ mod tests {
         let accept: Accept = Box::new(move |sdp, peer_params, hooks| {
             accept_log.add("accept");
             if !sdp.starts_with("v=0 offer") {
-                anyhow::bail!("bad offer");
+                return Err(SessionFailure::BadOffer("bad offer".into()));
             }
             let (handle, queue) = PeerHandle::observed(8);
             recorded_params.lock().unwrap().push(peer_params);
@@ -912,7 +911,7 @@ mod tests {
         let rig = rig();
         *rig.capture.start_delay.lock().unwrap() = Duration::from_millis(800);
         let began = Instant::now();
-        let answer = rig.agent.start_session(rig.offer()).ok().expect("a session");
+        let answer = rig.agent.start_session(rig.offer()).expect("a session");
         assert_eq!(answer, "v=0 answer");
         assert!(began.elapsed() < Duration::from_millis(400), "the answer waited: {:?}", began.elapsed());
         assert_eq!(rig.log.count("start"), 0, "capture was still starting");

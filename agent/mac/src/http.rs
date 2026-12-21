@@ -22,12 +22,20 @@ pub struct SessionRequest {
     pub sdp: String,
 }
 
+#[derive(Debug)]
 pub enum SessionFailure {
     Gate(Gate),
     /// The offer could not be used (400).
     BadOffer(String),
     /// Anything else (500). The text goes to the log, never to the caller.
     Internal(String),
+}
+
+/// A socket that fails is the agent's trouble, not the offer's.
+impl From<std::io::Error> for SessionFailure {
+    fn from(e: std::io::Error) -> Self {
+        SessionFailure::Internal(e.to_string())
+    }
 }
 
 pub trait Backend: Send + Sync {
