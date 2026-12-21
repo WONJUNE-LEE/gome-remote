@@ -8,7 +8,7 @@
     "dev": "vite --host 127.0.0.1",
     "build": "vite build",
     "build:tsnet": "node scripts/build-tsnet.mjs",
-    "start": "npm run build:tsnet && tauri dev",
+    "start": "npm run build:tsnet && tauri dev --no-dev-server",
     "gateway": "node server/index.js",
     "test": "node --test test/*.test.js",
     "check": "tsc --noEmit",
