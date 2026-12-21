@@ -104,8 +104,6 @@ pub fn run(app: AppHandle) {
             }
         };
         println!("{state}");
-        #[cfg(target_os = "macos")]
-        print_traffic_lights(&app);
         let _ = std::fs::remove_dir_all(&app.state::<Shared>().dir);
         if state != expected() {
             eprintln!(
@@ -116,32 +114,4 @@ pub fn run(app: AppHandle) {
         }
         exit(0);
     });
-}
-
-/// Where the Mac's close button sits, measured from the top of the window: the page's bar is
-/// 40px high.
-#[cfg(target_os = "macos")]
-fn print_traffic_lights(app: &AppHandle) {
-    use objc2_app_kit::{NSWindow, NSWindowButton};
-    let Some(window) = app::main_window(app) else {
-        return;
-    };
-    let (measured, report) = mpsc::channel();
-    let _ = window.clone().run_on_main_thread(move || {
-        let Ok(pointer) = window.ns_window() else {
-            return;
-        };
-        let ns_window = unsafe { &*pointer.cast::<NSWindow>() };
-        if let Some(close) = ns_window.standardWindowButton(NSWindowButton::CloseButton) {
-            let rect = close.convertRect_toView(close.bounds(), None);
-            let top = ns_window.frame().size.height - (rect.origin.y + rect.size.height);
-            let _ = measured.send(format!(
-                "traffic lights: left {} top {top} size {}x{}",
-                rect.origin.x, rect.size.width, rect.size.height
-            ));
-        }
-    });
-    if let Ok(line) = report.recv_timeout(Duration::from_secs(5)) {
-        println!("{line}");
-    }
 }
