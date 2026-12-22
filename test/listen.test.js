@@ -117,7 +117,6 @@ test(
     const child = spawn(
       process.execPath,
       [
-        "--input-type=module",
         "-e",
         `import net from "node:net"; net.createServer().listen(${JSON.stringify(socketPath)}, () => console.log("up")); setInterval(() => {}, 1000);`,
       ],

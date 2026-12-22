@@ -4,15 +4,17 @@
   "private": true,
   "description": "A Tailscale-only remote desktop for your machines",
   "type": "module",
+  "packageManager": "bun@1.5.0",
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "vite build",
-    "build:tsnet": "node scripts/build-tsnet.mjs",
-    "start": "npm run build:tsnet && tauri dev --no-dev-server",
-    "gateway": "node server/index.js",
-    "test": "node --test test/*.test.js",
+    "build:tsnet": "bun scripts/build-tsnet.mjs",
+    "start": "bun run build:tsnet && tauri dev --no-dev-server",
+    "gateway": "bun server/index.js",
+    "test": "bun test --parallel --timeout 30000 ./test",
     "check": "tsc --noEmit",
-    "dist": "npm run build:tsnet && tauri build"
+    "tauri": "tauri",
+    "dist": "bun run build:tsnet && tauri build"
   },
   "dependencies": {
     "ws": "8.22.0"

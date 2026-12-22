@@ -117,7 +117,7 @@ class Prompter {
 }
 
 const usage =
-  "Usage: node scripts/set-credential.mjs [<gateway-config.json>] <target-id> [--agent-token]\n" +
+  "Usage: bun scripts/set-credential.mjs [<gateway-config.json>] <target-id> [--agent-token]\n" +
   "Without a config path, GOME_REMOTE_CONFIG or ~/.config/gome-remote/gateway.json is used.\n" +
   "--agent-token is for (and required by) Mac agent targets; the token itself is typed at the prompt.";
 

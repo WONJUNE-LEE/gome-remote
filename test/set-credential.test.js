@@ -307,7 +307,10 @@ test("the real command refuses piped input", { skip: !posix }, async (t) => {
   const result = spawnSync(
     process.execPath,
     [script.pathname, configPath, "mac"],
-    { input: "secret\nsecret\n", encoding: "utf8" },
+    {
+      input: "secret\nsecret\n",
+      encoding: "utf8",
+    },
   );
   assert.equal(result.status, 2);
   assert.match(result.stderr, /interactive terminal/);

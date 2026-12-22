@@ -241,6 +241,6 @@ test("CI smoke-tests the built app on Linux after the tests", async () => {
   assert.ok(smoke, "a smoke test step exists");
   assert.match(smoke, /if: runner\.os == 'Linux'/);
   assert.match(smoke, /xvfb-run -a desktop\/target\/release\/gome-remote /);
-  assert.ok(at("npm test") < at("--smoke-test"), "after npm test");
+  assert.ok(at("bun run test") < at("--smoke-test"), "after the tests");
   assert.ok(at("tauri build") < at("--smoke-test"), "after the build");
 });

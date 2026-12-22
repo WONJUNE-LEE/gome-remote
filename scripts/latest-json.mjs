@@ -1,5 +1,5 @@
 // Writes latest.json, the file installed apps ask for updates, from the .sig files of a
-// release: node scripts/latest-json.mjs <directory with the .sig files> <tag> <owner/repo>
+// release: bun scripts/latest-json.mjs <directory with the .sig files> <tag> <owner/repo>
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";

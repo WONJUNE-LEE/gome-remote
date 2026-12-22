@@ -85,14 +85,14 @@ Inside the app: the window reaches the tailnet through a helper process (gome-re
 
 ## Install the gateway (Ubuntu server)
 
-Requirements: Node.js 24+, Docker, Tailscale, GNOME Remote Desktop with system
+Requirements: Bun 1.5+, Docker, Tailscale, GNOME Remote Desktop with system
 Remote Login enabled for the Ubuntu target.
 
 ```sh
 git clone https://github.com/WONJUNE-LEE/gome-remote.git ~/remote
 cd ~/remote
-npm ci
-npm run build
+bun install
+bun run build
 sudo docker compose -f deploy/compose.yaml up -d
 ```
 
@@ -110,7 +110,7 @@ a config path the command writes `~/.config/gome-remote/gateway.json` (or `$GOME
 and `set-credential` read.
 
 ```sh
-node scripts/init-gateway.mjs \
+bun scripts/init-gateway.mjs \
   --origin https://your-server.your-tailnet.ts.net:8450 \
   --login owner@example.com \
   --targets ~/targets.json
@@ -122,16 +122,16 @@ secrets. It points at `~/.local/state/gome-remote/gateway.sock` (the socket) and
 
 `init-gateway` prints the `set-credential` command each target needs. Store each machine's
 credentials with
-`node scripts/set-credential.mjs [<gateway.json>] <target-id>`. The command prompts without echo
+`bun scripts/set-credential.mjs [<gateway.json>] <target-id>`. The command prompts without echo
 and writes the file atomically with mode 600; nothing is passed in arguments or
 environment variables. It must run in a real terminal. With one argument the
 configuration is `$GOME_REMOTE_CONFIG` or `~/.config/gome-remote/gateway.json`; give the
 config path first to use another file.
 
 ```sh
-node scripts/set-credential.mjs ubuntu-server        # system Remote Login user name + password
-node scripts/set-credential.mjs mac-vnc              # macOS account name + password (Mac (VNC))
-node scripts/set-credential.mjs <gateway.json> mac --agent-token    # the token the Mac's install.sh showed
+bun scripts/set-credential.mjs ubuntu-server        # system Remote Login user name + password
+bun scripts/set-credential.mjs mac-vnc              # macOS account name + password (Mac (VNC))
+bun scripts/set-credential.mjs <gateway.json> mac --agent-token    # the token the Mac's install.sh showed
 ```
 
 Always give the config path with `--agent-token`: without it the command writes into the
@@ -203,7 +203,7 @@ another checkout or configuration must change both lines.
 On the Mac, turn on Screen Sharing for the owner's account (System Settings > General >
 Sharing > Screen Sharing). macOS then makes `guacd` authenticate with Apple Remote
 Desktop credentials, so the credential for a `vnc` Mac target is that macOS account's name
-and password. On the server, run `node scripts/set-credential.mjs mac-vnc` and enter the
+and password. On the server, run `bun scripts/set-credential.mjs mac-vnc` and enter the
 macOS account name and password. The separate "VNC viewers may control screen with
 password" option is not needed; leave it off. The gateway asks for 16-bit colour from
 the Mac to keep a 4K screen responsive, so gradients may show slight banding. This
@@ -247,7 +247,7 @@ Privacy & Security allow `gome-remote-agent` under **Screen & System Audio Recor
 under **Accessibility**, then restart it with
 `launchctl kickstart -k gui/$(id -u)/net.gome.remote-agent` (macOS only applies a new
 permission to a program that starts afterwards). On the gateway server run
-`node scripts/set-credential.mjs <gateway.json> mac --agent-token` (the path of the gateway
+`bun scripts/set-credential.mjs <gateway.json> mac --agent-token` (the path of the gateway
 configuration you are setting up; during the parallel rollout that is the candidate's
 `gateway.json`) and paste the token the installer showed (it is shown once; it stays in
 `~/Library/Application Support/Gome Remote Agent/token`).
@@ -328,7 +328,7 @@ Download the installer for your system from the
 Windows `.exe` (x64, installs for the current user) or the Mac `.dmg` (Apple Silicon,
 macOS 14 or later). The app is a [Tauri](https://tauri.app) window around the system's own
 WebView (WebView2 on Windows, which the installer adds if it is missing; WebKit on the Mac).
-You can also build it yourself: `npm ci && npm run dist` on the matching OS, with Rust and
+You can also build it yourself: `bun install && bun run dist` on the matching OS, with Rust and
 Go installed; the installers land in `desktop/target/release/bundle/`. There is no Linux
 app; use a browser.
 
@@ -355,7 +355,7 @@ restarts on its own, because you may be in a remote session. The update is insta
 you quit the app, or right away with **다시 시작해서 업데이트** in the settings menu (the
 button next to 기기; on the Mac also in the 원격 menu), which appears once a download has
 finished. **업데이트 확인** in the same places checks now and tells you the result.
-Errors in the background check are only logged. A development run (`npm start`) never
+Errors in the background check are only logged. A development run (`bun start`) never
 updates itself.
 
 On first launch the app asks for the server address, for example
@@ -491,7 +491,7 @@ gui/$(id -u)/net.gome.remote-agent` on the Mac). **권한 필요**: allow the tw
   the capture itself, up to three times a minute, when a display changes its mode); the row
   still opens (the mark clears at the next session), and if the picture stays black the permission is the first thing to check. After a token change on the Mac
   (delete `token` and run `install.sh`), run
-  `node scripts/set-credential.mjs <gateway.json> <id> --agent-token` again, or paste the
+  `bun scripts/set-credential.mjs <gateway.json> <id> --agent-token` again, or paste the
   new key on the device page; the
   gateway log says when a token was refused ("did not accept the gateway token").
 - **Startup refused?** The log says why (`journalctl --user -u gome-remote-gateway`):
@@ -512,26 +512,26 @@ perform.
 
 ## Development
 
-Node.js 24+ and npm. No production credentials are needed.
+Bun 1.5+ (CI uses the version in `package.json`). No production credentials are needed.
 
 ```sh
-npm ci
-npm test          # unit and integration tests
-npm run check     # TypeScript
-npm run build     # UI into dist/
-npm run build:tsnet   # the app's Tailscale helper into desktop/binaries (needs Go)
-npm start         # the desktop app (needs Rust; builds the helper first)
+bun install
+bun run test      # unit and integration tests
+bun run check     # TypeScript
+bun run build     # UI into dist/
+bun run build:tsnet   # the app's Tailscale helper into desktop/binaries (needs Go)
+bun start         # the desktop app (needs Rust; builds the helper first)
 ```
 
 The desktop app is in `desktop/` (Rust, Tauri 2); the helper's source is in `tsnet/`
 (`go vet ./...` there). `GO=/path/to/go` names a Go that is not on `PATH`. In `desktop/`,
-after `npm run build:tsnet`:
+after `bun run build:tsnet`:
 
 ```sh
 cargo test --locked                    # on Windows this drives the real keyboard hook
 cargo clippy --locked --all-targets -- -D warnings && cargo fmt --check
 # The Windows code from Linux (needs cargo-xwin):
-npm run build:tsnet --prefix .. -- x86_64-pc-windows-msvc
+bun run --cwd .. build:tsnet x86_64-pc-windows-msvc
 cargo xwin clippy --locked --target x86_64-pc-windows-msvc --all-targets -- -D warnings
 ```
 
@@ -549,8 +549,7 @@ The page and the app share a contract, the bridge (now version 7: the page draws
 window's title bar and turns on key capture). When a release changes it, update the gateway
 first, then release the app. An app older than version 7 is treated as a browser.
 
-1. Raise `version` in `package.json` (and `package-lock.json`; `npm version X.Y.Z --no-git-tag-version`
-   does both) and merge it to `main`. The app takes its version from there.
+1. Raise `version` in `package.json` and merge it to `main`. The app takes its version from there.
 2. Tag the merge commit `vX.Y.Z` and push the tag. `.github/workflows/release.yml` fails unless the
    tag is `v` plus the `package.json` version, builds Windows and Mac, uploads them into one
    draft release, writes `latest.json` (what installed apps read) and publishes the release
@@ -579,7 +578,7 @@ CI runs the same checks, plus `cargo deny check`, on a macOS runner (the `agent-
 `scripts/measure-drive.mjs` drives the `#measure` panel from a headless Chrome for the
 verification runs of section 8 of the agent spec.
 
-`npm test` runs a real gateway on a real unix socket with an independent guacd wire
+`bun run test` runs a real gateway on a real unix socket with an independent guacd wire
 fixture: login and Origin checks, ticket rules, credential injection, refusal of client
 credentials, stale-socket recovery, the credentials file's mode and ownership checks,
 `set-credential`'s prompts and atomic write, the UI's API layer, the release workflow, and
@@ -613,20 +612,20 @@ a `devLogin`, which is allowed only for `http://127.0.0.1:<port>`:
 ```
 
 ```sh
-npm run build
-GOME_REMOTE_CONFIG=./dev-gateway.json node server/index.js   # also relays 127.0.0.1:38991
-node scripts/set-credential.mjs ./dev-gateway.json <target-id>
+bun run build
+GOME_REMOTE_CONFIG=./dev-gateway.json bun server/index.js   # also relays 127.0.0.1:38991
+bun scripts/set-credential.mjs ./dev-gateway.json <target-id>
 ```
 
-Open `http://127.0.0.1:38991/` in a browser, or run `npm start` and enter that address.
-`npm run dev` serves the UI alone for layout work; its API calls fail, which shows the
+Open `http://127.0.0.1:38991/` in a browser, or run `bun start` and enter that address.
+`bun run dev` serves the UI alone for layout work; its API calls fail, which shows the
 "서버에 연결할 수 없습니다" screen.
 
 ## Upstream
 
 Apache Guacamole 1.6.0 provides the RDP/VNC engine and browser client. Its JavaScript is
 vendored from the official archive with checksum and licence notices in
-[`vendor/`](vendor/README.md). The Node gateway contains only the authenticated
+[`vendor/`](vendor/README.md). The gateway contains only the authenticated
 WebSocket tunnel and the guacd handshake adapter.
 
 - [Guacamole architecture](https://guacamole.apache.org/doc/gug/guacamole-architecture.html)

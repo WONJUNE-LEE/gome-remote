@@ -278,7 +278,7 @@ test("of several drivers starting together exactly one gets the lock", async () 
     }
   `;
   const drivers = Array.from({ length: 6 }, () =>
-    spawn(process.execPath, ["--input-type=module", "-e", code]),
+    spawn(process.execPath, ["-e", code]),
   );
   const outputs = await Promise.all(
     drivers.map(

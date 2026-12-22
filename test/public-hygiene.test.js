@@ -11,8 +11,7 @@ import { fileURLToPath } from "node:url";
 const root = fileURLToPath(new URL("../", import.meta.url));
 
 // Third-party content that is not ours to rewrite.
-const skipped = (name) =>
-  name === "package-lock.json" || name.startsWith("vendor/");
+const skipped = (name) => name === "bun.lock" || name.startsWith("vendor/");
 
 const placeholderTailnets = new Set([
   "example",

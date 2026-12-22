@@ -77,7 +77,7 @@ test("no cargo command in the job can change Cargo.lock", () => {
   for (const command of commands) assert.match(command, /--locked/, command);
 });
 
-test("the agent job is part of the same workflow as the Node checks, on the same triggers", () => {
+test("the agent job is part of the same workflow as the other checks, on the same triggers", () => {
   assert.match(workflow, /pull_request:/);
   assert.ok(workflow.indexOf("agent-mac:") > workflow.indexOf("package:"));
 });

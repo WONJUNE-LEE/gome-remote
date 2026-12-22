@@ -22,17 +22,14 @@ const read = async (name) =>
     "\n",
   );
 const pkg = JSON.parse(await read("package.json"));
-const lock = JSON.parse(await read("package-lock.json"));
 const conf = JSON.parse(await read("desktop/tauri.conf.json"));
 const releaseText = await read(".github/workflows/release.yml");
 const release = yaml.load(releaseText);
 
 // ---- versions and the updater ----
 
-test("the app's version is package.json's, and the lock file agrees", () => {
+test("the app's version is package.json's", () => {
   assert.match(pkg.version, /^\d+\.\d+\.\d+$/);
-  assert.equal(lock.version, pkg.version);
-  assert.equal(lock.packages[""].version, pkg.version);
   assert.equal(conf.version, "../package.json");
 });
 
@@ -121,10 +118,7 @@ test("the version job refuses a tag that is not v plus the package version, in t
   );
   assert.equal(checks.length, 1);
   const run = checks[0].run;
-  assert.match(
-    run,
-    /expected="v\$\(node -p "require\('\.\/package\.json'\)\.version"\)"/,
-  );
+  assert.match(run, /expected="v\$\(jq -r \.version package\.json\)"/);
   const compare = run.indexOf('"$GITHUB_REF_NAME" != "$expected"');
   assert.ok(compare >= 0, "compares the tag with the expectation");
   assert.ok(
@@ -152,13 +146,13 @@ test("one job creates the draft release and the platform jobs upload into it", (
   assert.equal(jobs.build.strategy["fail-fast"], false);
   const runs = steps("build").map((step) => step.run);
   for (const command of [
-    "npm ci",
-    "npm test",
-    "npm run check",
-    "npm run build",
+    "bun install --frozen-lockfile",
+    "bun run test",
+    "bun run check",
+    "bun run build",
   ])
     assert.ok(runs.includes(command), command);
-  assert.ok(runs.indexOf("npm test") < runs.indexOf("npm run build"));
+  assert.ok(runs.indexOf("bun run test") < runs.indexOf("bun run build"));
   const build = stepNamed("build", BUILD);
   assert.match(build.run, /tauri build .*createUpdaterArtifacts":true/);
   assert.equal(

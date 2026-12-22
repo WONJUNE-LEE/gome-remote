@@ -6,7 +6,7 @@ import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { validateConfig } from "../server/config.js";
 
-const usage = `Usage: node scripts/init-gateway.mjs [<private-config-path>] \\
+const usage = `Usage: bun scripts/init-gateway.mjs [<private-config-path>] \\
   --origin https://host.tailnet.ts.net:8450 \\
   --login owner@example.com [--login second@example.com ...] \\
   --targets deploy/targets.example.json \\
@@ -118,7 +118,7 @@ export async function main(argv = process.argv.slice(2)) {
   const prefix = positionals[0] === undefined ? "" : `${file} `;
   for (const target of config.targets)
     console.log(
-      `  node scripts/set-credential.mjs ${prefix}${target.id}${target.protocol === "agent" ? " --agent-token" : ""}`,
+      `  bun scripts/set-credential.mjs ${prefix}${target.id}${target.protocol === "agent" ? " --agent-token" : ""}`,
     );
   return 0;
 }
