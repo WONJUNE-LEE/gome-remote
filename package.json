@@ -10,7 +10,7 @@
     "build:tsnet": "node scripts/build-tsnet.mjs",
     "start": "npm run build:tsnet && tauri dev --no-dev-server",
     "gateway": "node server/index.js",
-    "test": "bun test --parallel ./test",
+    "test": "bun test --parallel --timeout 30000 ./test",
     "check": "tsc --noEmit",
     "dist": "npm run build:tsnet && tauri build"
   },

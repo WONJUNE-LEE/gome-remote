@@ -118,16 +118,15 @@ export function bridge(ws, connection, port, { log = console.error } = {}) {
   socket.setTimeout(90_000, () => fail("Desktop connection timed out."));
   socket.on("connect", () => write(instruction("select", connection.type)));
   socket.on("data", (chunk) => {
-    if (phase !== "connected") {
-      handshakeBytes += chunk.length;
-      if (handshakeBytes > 128 * 1024)
-        return fail("Desktop handshake too large.");
-    }
+    if (phase !== "connected") handshakeBytes += chunk.length;
     try {
       parser.receive(decoder.write(chunk));
     } catch {
-      fail("Invalid desktop data.");
+      return fail("Invalid desktop data.");
     }
+    // Checked after parsing: the chunk that ends the handshake can already hold desktop data.
+    if (phase !== "connected" && handshakeBytes > 128 * 1024)
+      fail("Desktop handshake too large.");
   });
   socket.on("error", () => fail("Desktop service unavailable."));
   socket.on("close", close);
