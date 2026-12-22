@@ -97,14 +97,9 @@ class FakeElement {
   }
 }
 
-// What a version 1 app accepts in viewerState (desktop/main.cjs of that release).
-const BRIDGE_1_RESOLUTIONS = ["1440x900", "1920x1080", "2560x1440"];
-
-// `bridgeVersion` only matters in app mode. Version 1 mirrors the old app: it throws
-// on any resolution but the fixed sizes.
 export async function viewer({
   appMode = false,
-  bridgeVersion = 4,
+  bridgeVersion = 6,
   targets,
   fetchHandler,
   hash = "",
@@ -112,14 +107,6 @@ export async function viewer({
   // Use the real src/agent.ts (on the agent harness's fake RTCPeerConnection) instead of the
   // recorder, for tests about what the page really sends the Mac.
   realAgent = false,
-  // navigator.keyboard.lock() answers like Chromium in full screen: "granted" resolves,
-  // "refused" rejects, "hang" never answers, "absent" leaves navigator.keyboard undefined.
-  keyboardLock = "granted",
-  // The Windows app announces keyLockSupported; the other apps have the functions but
-  // answer false. `keyLockAnswer` is what the bridge says to keyLock(true): "granted"
-  // puts the document in HTML full screen, "refused" answers false, "hang" never answers.
-  keyLockSupported = false,
-  keyLockAnswer = "granted",
   // What the local clipboard holds (the bridge's readClipboard answers it). The page's
   // window has the focus unless `windowFocused` says otherwise.
   clipboardText = "",
@@ -192,9 +179,7 @@ export async function viewer({
     viewerState: [],
     openSetup: 0,
     fullscreen: [],
-    keyLock: [],
   };
-  const keyboardCalls = { lock: [], unlock: 0 };
   // The local clipboard the bridge reads and writes. `hold` keeps reads pending until
   // `resolve()`; `fail` makes them answer that failure instead of the text.
   const clipboard = {
@@ -213,28 +198,12 @@ export async function viewer({
   const navigator = {
     platform: clientPlatform,
     ...(browserClipboard ? { clipboard: browserClipboard } : {}),
-    ...(keyboardLock === "absent"
-      ? {}
-      : {
-          keyboard: {
-            lock: async (...args) => {
-              keyboardCalls.lock.push(args);
-              if (keyboardLock === "hang") return new Promise(() => {});
-              if (keyboardLock === "refused")
-                throw new Error("NotAllowedError");
-            },
-            unlock: () => {
-              keyboardCalls.unlock++;
-            },
-          },
-        }),
   };
   let actionListener;
   // The window's native full screen state, as main reports it (the bridge's fullscreen()
   // calls only record; a test drives the state with setNativeFullscreen).
   let nativeFullscreen = false;
   let fullscreenListener;
-  const warnings = []; // console.warn lines of the page, each an array of arguments
   const desktop = appMode
     ? {
         bridgeVersion,
@@ -248,11 +217,6 @@ export async function viewer({
         },
         viewerState: async (state) => {
           bridgeCalls.viewerState.push(state);
-          if (
-            bridgeVersion < 2 &&
-            !BRIDGE_1_RESOLUTIONS.includes(state.resolution)
-          )
-            throw new Error("Invalid viewer state.");
         },
         onViewerAction: (callback) => {
           actionListener = callback;
@@ -261,41 +225,27 @@ export async function viewer({
         openSetup: async () => {
           bridgeCalls.openSetup++;
         },
-        ...(bridgeVersion >= 4
-          ? {
-              keyLockSupported,
-              keyLock: async (on) => {
-                bridgeCalls.keyLock.push(on);
-                if (!keyLockSupported) return false;
-                if (on && keyLockAnswer === "refused") return false;
-                if (on && keyLockAnswer === "hang")
-                  return new Promise(() => {});
-                document.fullscreenElement = on
-                  ? document.documentElement
-                  : null;
-                (documentListeners.fullscreenchange ?? []).forEach((l) =>
-                  l({ type: "fullscreenchange" }),
-                );
-                return true;
-              },
-              readClipboard: async () => {
-                clipboard.reads++;
-                if (clipboard.hold)
-                  await new Promise((resolve) => clipboard.held.push(resolve));
-                return (
-                  clipboard.fail ?? {
-                    ok: true,
-                    text: clipboard.text,
-                    concealed: clipboard.concealed,
-                  }
-                );
-              },
-              writeClipboard: async (text, options) => {
-                clipboard.writes.push([text, options]);
-                return { ok: true };
-              },
+        readClipboard: async () => {
+          clipboard.reads++;
+          if (clipboard.hold)
+            await new Promise((resolve) => clipboard.held.push(resolve));
+          return (
+            clipboard.fail ?? {
+              ok: true,
+              text: clipboard.text,
+              concealed: clipboard.concealed,
             }
-          : {}),
+          );
+        },
+        writeClipboard: async (text, options) => {
+          clipboard.writes.push([text, options]);
+          return { ok: true };
+        },
+        updateState: async () => ({ supported: false, ready: "" }),
+        checkUpdate: async () => {},
+        restartUpdate: async () => {},
+        onUpdateReady: () => () => {},
+        mediaRelay: async () => null,
         ...bridge,
       }
     : undefined;
@@ -583,7 +533,7 @@ export async function viewer({
       document,
       navigator,
       localStorage,
-      console: { warn: (...args) => warnings.push(args) },
+      console,
       setTimeout: fakeSetTimeout,
       clearTimeout: fakeClearTimeout,
       location: { hash },
@@ -637,8 +587,6 @@ export async function viewer({
     body,
     measureUse,
     bridgeCalls,
-    keyboardCalls,
-    warnings,
     clipboard,
     localStorage,
     window,
@@ -655,13 +603,6 @@ export async function viewer({
     setNativeFullscreen: (on) => {
       nativeFullscreen = on;
       fullscreenListener?.(on);
-    },
-    // The page enters or leaves HTML full screen (the document's own state).
-    setHtmlFullscreen: (on) => {
-      document.fullscreenElement = on ? document.documentElement : null;
-      (documentListeners.fullscreenchange ?? []).forEach((l) =>
-        l({ type: "fullscreenchange" }),
-      );
     },
     // A key event for the page's window listeners, in listener order; a listener that
     // calls stopImmediatePropagation ends the delivery, as in a browser.

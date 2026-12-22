@@ -1,6 +1,6 @@
 // The page: a list of devices, their management and one remote session. This file only puts
 // the parts together and handles what belongs to the window itself.
-import { api, appMode, autoResolution } from "./api";
+import { api, appMode } from "./api";
 import { createHome, type Home } from "./home";
 import { restoreIcon, maximizeIcon } from "./icons";
 import { createManage } from "./manage";
@@ -9,14 +9,6 @@ import { el } from "./page";
 import { createViewer } from "./session";
 
 document.body.classList.toggle("app-mode", appMode);
-// Apps with bridge version 1 reject "auto" in viewerState. Without it the select starts
-// on 1440x900, as it did before "auto" existed.
-if (!autoResolution) {
-  const select = el<HTMLSelectElement>("resolution");
-  select.remove(
-    Array.from(select.options).findIndex((o) => o.value === "auto"),
-  );
-}
 
 // ---- the window's title bar is this page's top bar ----
 // "buttons" (Windows): the page draws the window buttons. "inset" (Mac): the system's own
@@ -47,12 +39,6 @@ if (api.titleBar === "buttons") {
     );
   });
 }
-// The Electron app before bridge version 7 draws its window buttons over the bar instead.
-const overlay = (navigator as any).windowControlsOverlay;
-const updateOverlay = () =>
-  document.body.classList.toggle("wco", !!overlay?.visible);
-updateOverlay();
-overlay?.addEventListener?.("geometrychange", updateOverlay);
 
 // ---- the settings that only an app has ----
 el("menu-address").hidden = el("state-address").hidden = !appMode;

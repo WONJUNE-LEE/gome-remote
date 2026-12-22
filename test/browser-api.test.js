@@ -170,7 +170,7 @@ test("errors are classified for the screens that show them", async () => {
   });
 });
 
-test("app mode needs bridge version 1; anything older or absent behaves as a browser", async () => {
+test("app mode needs bridge version 6; anything older or absent behaves as a browser", async () => {
   const bridge = (version) => ({
     bridgeVersion: version,
     fullscreen: async (enabled) => `native:${enabled}`,
@@ -180,14 +180,14 @@ test("app mode needs bridge version 1; anything older or absent behaves as a bro
     onFullscreenChange: () => () => {},
     openSetup: async () => "opened",
   });
-  const app = await browser({ window: { desktop: bridge(1) } });
+  const app = await browser({ window: { desktop: bridge(6) } });
   assert.equal(app.exports.appMode, true);
   assert.equal(await app.api.fullscreen(true), "native:true");
   assert.equal(await app.api.fullscreenState(), "native-state");
   assert.equal(await app.api.openSetup(), "opened");
-  const later = await browser({ window: { desktop: bridge(2) } });
+  const later = await browser({ window: { desktop: bridge(7) } });
   assert.equal(later.exports.appMode, true, "newer bridges only add members");
-  for (const desktop of [undefined, bridge(0), bridge(undefined)]) {
+  for (const desktop of [undefined, bridge(5), bridge(undefined)]) {
     const plain = await browser({ window: { desktop } });
     assert.equal(plain.exports.appMode, false);
     assert.equal(await plain.api.fullscreenState(), false);

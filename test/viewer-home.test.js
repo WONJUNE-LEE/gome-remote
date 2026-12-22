@@ -317,7 +317,7 @@ test("holding Escape gives the keys back until a click; a tap stays a remote key
   escape("keydown"); // the key repeats while it is held
   v.advance(800);
   assert.deepEqual(app.calls.capture, [true, false]);
-  assert.match(v.el("notice").textContent, /풀었습니다/);
+  assert.match(v.el("notice").textContent, /돌아왔습니다/);
   display.dispatchEvent({ type: "mousedown" });
   assert.deepEqual(app.calls.capture, [true, false, true]);
 });
