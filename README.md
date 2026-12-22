@@ -343,8 +343,9 @@ the first-launch prompt (do not disable Gatekeeper or SmartScreen globally):
   Security** and choose **Open Anyway** (right-click → Open no longer skips the check there).
   On older macOS, right-click the app and choose **Open**.
 
-Coming from 0.5.x (the Electron app): it does not update itself to this one. Quit it, on
-Windows uninstall it, and install the new version by hand once. The new app uses the same
+Coming from 0.5.x or earlier (the Electron app): it does not update itself to this one, and
+the page treats it as a browser. Quit it, on Windows uninstall it, and install the new
+version by hand once. The new app uses the same
 data directory (`%APPDATA%\gome-remote`, `~/Library/Application Support/gome-remote`), so
 the server address and the Tailscale login stay.
 
@@ -544,11 +545,9 @@ version 7, are as expected. CI runs it on Linux (under `xvfb-run`), Windows and 
 
 ### Releasing the desktop app
 
-An app with bridge version 7 needs a gateway page that draws the window's title bar (and,
-for the Windows key, turns on key capture). Update the gateway first, then release the app.
-Browsers keep working with the new page, and so does the last Electron app (0.5.1, bridge
-version 6), except that on Windows its bar no longer moves the window and the Windows key
-stays with Windows. Anything older is treated as a browser.
+The page and the app share a contract, the bridge (now version 7: the page draws the
+window's title bar and turns on key capture). When a release changes it, update the gateway
+first, then release the app. An app older than version 7 is treated as a browser.
 
 1. Raise `version` in `package.json` (and `package-lock.json`; `npm version X.Y.Z --no-git-tag-version`
    does both) and merge it to `main`. The app takes its version from there.

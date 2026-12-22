@@ -38,7 +38,7 @@ export function deviceScreen({ target }: Device): HTMLElement {
     return picture;
   }
   const empty = document.createElement("span");
-  empty.className = `screen-empty is-${target.platform}`;
+  empty.className = "screen-empty";
   empty.innerHTML = platformIcon[target.platform];
   return empty;
 }

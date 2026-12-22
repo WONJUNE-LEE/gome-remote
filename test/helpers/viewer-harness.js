@@ -99,7 +99,6 @@ class FakeElement {
 
 export async function viewer({
   appMode = false,
-  bridgeVersion = 6,
   targets,
   fetchHandler,
   hash = "",
@@ -117,7 +116,7 @@ export async function viewer({
   clientPlatform = "MacIntel",
   // What localStorage holds when the page opens.
   stored = {},
-  // More members of the app's bridge (bridge version 7).
+  // Members of the app's bridge that differ from the Mac app's.
   bridge = {},
 } = {}) {
   const rig = realAgent ? await agentHarness() : undefined;
@@ -206,7 +205,13 @@ export async function viewer({
   let fullscreenListener;
   const desktop = appMode
     ? {
-        bridgeVersion,
+        bridgeVersion: 7,
+        titleBar: "inset",
+        windowControl: async () => {},
+        onMaximizedChange: () => () => {},
+        keyCaptureSupported: false,
+        keyCapture: async () => false,
+        onCapturedKey: () => () => {},
         fullscreen: async (enabled) => {
           bridgeCalls.fullscreen.push(enabled);
         },

@@ -1,7 +1,7 @@
 // The page is served by the gateway, so every request is same-origin. Tailscale Serve
 // adds the caller's identity; the page sends no token and no credentials of its own.
-// The first app with its own Tailscale node. An older one is treated as a browser.
-export const REQUIRED_BRIDGE_VERSION = 6;
+// The Rust app. An older one is treated as a browser.
+export const REQUIRED_BRIDGE_VERSION = 7;
 export const FORBIDDEN_TEXT = "이 기기의 Tailscale 계정으로는 쓸 수 없습니다";
 export const UNREACHABLE_TEXT = "서버에 연결할 수 없습니다";
 
@@ -25,7 +25,7 @@ export class ApiError extends Error {
   }
 }
 
-// The page runs inside the desktop app, whose bridge has everything version 6 has. The app
+// The page runs inside the desktop app, whose bridge has everything version 7 has. The app
 // never falls back to the browser's own APIs.
 export const appMode =
   (window.desktop?.bridgeVersion ?? 0) >= REQUIRED_BRIDGE_VERSION;
@@ -155,17 +155,17 @@ export const api = {
   viewerState: (state: ViewerState) => native.viewerState(state),
   onViewerAction: (callback: (action: string) => void) =>
     native.onViewerAction(callback),
-  // Bridge version 7 (the Rust app): the page's top bar is the window's title bar, and on
-  // Windows the app hands over the system's keys while the page asks for them.
+  // In the app the page's top bar is the window's title bar, and on Windows the app hands
+  // over the system's keys while the page asks for them.
   titleBar: appMode ? window.desktop!.titleBar : undefined,
   windowControl: (action: WindowControl) =>
-    window.desktop!.windowControl!(action),
+    window.desktop!.windowControl(action),
   onMaximizedChange: (callback: (maximized: boolean) => void) =>
-    window.desktop!.onMaximizedChange!(callback),
-  keyCaptureSupported: appMode && window.desktop!.keyCaptureSupported === true,
-  keyCapture: (on: boolean) => window.desktop!.keyCapture!(on),
+    window.desktop!.onMaximizedChange(callback),
+  keyCaptureSupported: appMode && window.desktop!.keyCaptureSupported,
+  keyCapture: (on: boolean) => window.desktop!.keyCapture(on),
   onCapturedKey: (callback: (event: CapturedKey) => void) =>
-    window.desktop!.onCapturedKey!(callback),
+    window.desktop!.onCapturedKey(callback),
   // Only the app has an address to change; in a browser the address bar is the setting.
   openSetup: () => (appMode ? window.desktop!.openSetup() : Promise.resolve()),
   // The app's updater; an app that is not installed answers supported: false.

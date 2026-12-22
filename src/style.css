@@ -429,38 +429,19 @@ svg {
   object-fit: cover;
   object-position: left top;
 }
+/* No picture yet: the icon tells the kind of machine, the ground stays neutral. */
 .screen-empty {
   position: absolute;
   inset: 0;
   display: flex;
   align-items: center;
   justify-content: center;
+  background: var(--soft);
+  color: var(--off);
 }
-.screen-empty.is-linux {
-  background: #f6e6ec;
-  color: #8a3553;
-}
-.screen-empty.is-mac {
-  background: #dfeefa;
-  color: #245a86;
-}
-.screen-empty.is-windows {
-  background: #e4eafc;
-  color: #34509c;
-}
-@media (prefers-color-scheme: dark) {
-  .screen-empty.is-linux {
-    background: #3d2530;
-    color: #f0a9c0;
-  }
-  .screen-empty.is-mac {
-    background: #1f3548;
-    color: #9fd0f5;
-  }
-  .screen-empty.is-windows {
-    background: #262f4d;
-    color: #aebffa;
-  }
+.screen-empty svg {
+  width: clamp(26px, 14%, 56px);
+  height: auto;
 }
 .device-line {
   height: 50px;
