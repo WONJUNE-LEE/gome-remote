@@ -586,6 +586,8 @@ credentials, stale-socket recovery, the credentials file's mode and ownership ch
 that the public tree holds only placeholder identifiers. The desktop shell's origin checks
 are `cargo test` in `desktop/`. It does not
 control a real Windows or Mac machine; see [`docs/verification.md`](docs/verification.md).
+The tests run on Bun (pinned in `package.json`); the gateway itself runs on Node, and the
+tests that start it or a script as its own process start it with `node`.
 
 To run everything locally, write a development configuration with a loopback origin and
 a `devLogin`, which is allowed only for `http://127.0.0.1:<port>`:

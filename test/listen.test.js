@@ -115,7 +115,7 @@ test(
     const dir = await workdir(t);
     const socketPath = join(dir, "g.sock");
     const child = spawn(
-      process.execPath,
+      "node",
       [
         "--input-type=module",
         "-e",

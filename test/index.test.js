@@ -55,8 +55,9 @@ async function setup(
   return { dir, socketPath, configPath };
 }
 
+// The tests run on Bun, the programs they start on Node, as deployed (deploy/*.service).
 function launch(configPath) {
-  const child = spawn(process.execPath, [entry], {
+  const child = spawn("node", [entry], {
     env: { ...process.env, GOME_REMOTE_CONFIG: configPath },
     stdio: ["ignore", "pipe", "pipe"],
   });

@@ -127,23 +127,23 @@ test(
       "--credentials",
       join(dir, "conf", "credentials.json"),
     ];
-    const first = spawnSync(process.execPath, args, { encoding: "utf8" });
+    const first = spawnSync("node", args, { encoding: "utf8" });
     assert.equal(first.status, 0, first.stderr);
     assert.equal((await stat(output)).mode & 0o777, 0o600);
     const config = await loadConfig(output);
     assert.equal(config.socketPath, join(dir, "run", "g.sock"));
     assert.deepEqual(config.allowedLogins, ["owner@example.com"]);
-    const second = spawnSync(process.execPath, args, { encoding: "utf8" });
+    const second = spawnSync("node", args, { encoding: "utf8" });
     assert.equal(second.status, 1);
     assert.match(second.stderr, /refusing to overwrite/);
-    const missing = spawnSync(process.execPath, [script, join(dir, "x.json")], {
+    const missing = spawnSync("node", [script, join(dir, "x.json")], {
       encoding: "utf8",
     });
     assert.equal(missing.status, 2);
     assert.match(missing.stderr, /Usage/);
     await writeFile(join(dir, "bad.json"), "[]");
     const bad = spawnSync(
-      process.execPath,
+      "node",
       [
         ...args.slice(0, 1),
         join(dir, "y.json"),
@@ -176,7 +176,7 @@ test(
     ];
     const env = { ...process.env, HOME: home };
     delete env.GOME_REMOTE_CONFIG;
-    const first = spawnSync(process.execPath, args, { encoding: "utf8", env });
+    const first = spawnSync("node", args, { encoding: "utf8", env });
     assert.equal(first.status, 0, first.stderr);
     const config = await loadConfig(
       join(home, ".config", "gome-remote", "gateway.json"),
@@ -186,7 +186,7 @@ test(
       join(home, ".local", "state", "gome-remote", "gateway.sock"),
     );
     const custom = join(home, "elsewhere.json");
-    const second = spawnSync(process.execPath, args, {
+    const second = spawnSync("node", args, {
       encoding: "utf8",
       env: { ...env, GOME_REMOTE_CONFIG: custom },
     });
@@ -207,7 +207,7 @@ test(
     await symlink(script, link);
     const output = join(dir, "conf", "gateway.json");
     const result = spawnSync(
-      process.execPath,
+      "node",
       [
         link,
         output,

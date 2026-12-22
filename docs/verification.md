@@ -14,7 +14,7 @@ packaging. Socket, file-mode and `set-credential` tests run on POSIX and are ski
 on Windows, because the gateway is a Linux service.
 
 ```sh
-npm test          # node --test test/*.test.js
+npm test          # bun test --parallel ./test
 npm run check     # tsc --noEmit
 npm run build     # vite build
 ```
