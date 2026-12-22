@@ -103,6 +103,12 @@ fn flag(v: &Value) -> Option<bool> {
     v.as_bool()
 }
 
+/// The number the page gives a `pointer` or `button` message. The moves come over a channel that
+/// neither repeats nor orders them, so one that is older than what was already done is dropped.
+pub fn number(data: &[u8]) -> Option<u64> {
+    serde_json::from_slice::<Value>(data).ok()?.get("n")?.as_u64()
+}
+
 pub fn parse(data: &[u8]) -> Option<InputMsg> {
     if data.len() > MAX_CLIPBOARD_MESSAGE {
         return None;

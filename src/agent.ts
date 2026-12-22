@@ -17,6 +17,7 @@ import {
   wellFormed,
   wheelDelta,
   type AgentMessage,
+  type Point,
 } from "./agent-input";
 
 // Reasons a session ends by itself; the page turns each into its own words.
@@ -105,6 +106,8 @@ export const DISCONNECTED_LIMIT_MS = 3000;
 // A move is not sent while this much is queued in the channel: the pointer catches up
 // with its newest position instead of replaying an old path.
 const MAX_BUFFERED = 64 * 1024;
+// How long after a button the moves stay on its channel: longer than it takes to repeat a packet.
+const ORDERED_AFTER_BUTTON_MS = 250;
 // The keys that hold a state of their own (they do get their keyup).
 const MODIFIER_CODE = /^(Shift|Control|Alt|Meta)(Left|Right)$/;
 
@@ -122,6 +125,9 @@ export function createAgentSession(deps: AgentDeps): AgentSession {
 
   let pc: RTCPeerConnection | undefined;
   let channel: RTCDataChannel | undefined;
+  // Opened by the agent (0.2.3 and later) for the pointer's moves: it does not repeat a lost
+  // one, so the moves behind it do not wait.
+  let moves: RTCDataChannel | undefined;
   let closed = false;
   let ended = false;
   let framed = false;
@@ -137,8 +143,24 @@ export function createAgentSession(deps: AgentDeps): AgentSession {
   };
   // Input waits behind the paste barrier; whoever runs it later finds a closed channel
   // (a session that has ended) and sends nothing.
-  const send = (text: string) =>
-    (deps.gate ?? ((run) => run()))(() => sendNow(text));
+  const gated = (run: () => void) => (deps.gate ?? ((run) => run()))(run);
+  const send = (text: string) => gated(() => sendNow(text));
+
+  let inputs = 0;
+  let orderedUntil = 0;
+  // A press or release goes over the ordered channel, and so do the moves around it: a press
+  // that has to be sent again must not be overtaken by its own drag.
+  const sendButton = (b: number, down: boolean, point: Point) => {
+    orderedUntil = performance.now() + ORDERED_AFTER_BUTTON_MS;
+    send(message.button(b, down, point, ++inputs));
+  };
+  const sendMove = (point: Point) => {
+    const text = message.pointer(point, ++inputs);
+    const alone =
+      moves?.readyState === "open" && performance.now() >= orderedUntil;
+    if (alone) gated(() => moves!.readyState === "open" && moves!.send(text));
+    else send(text);
+  };
 
   // ---- pointer moves: the first of a frame goes at once, the newest of the rest with the next
   // frame; all of them are ordered before clicks ----
@@ -149,7 +171,7 @@ export function createAgentSession(deps: AgentDeps): AgentSession {
     const point = pendingMove;
     pendingMove = undefined;
     if ((channel?.bufferedAmount ?? 0) > MAX_BUFFERED) return;
-    send(message.pointer(point));
+    sendMove(point);
   };
   const queueMove = (point: { x: number; y: number }) => {
     pendingMove = point;
@@ -195,7 +217,7 @@ export function createAgentSession(deps: AgentDeps): AgentSession {
     flushMove();
     pressedButtons.add(event.button);
     lastPoint = point;
-    send(message.button(event.button, true, point));
+    sendButton(event.button, true, point);
   };
   const onMouseUp = (event: MouseEvent) => {
     // Also heard on the document: a drag may end outside the picture or the window.
@@ -203,7 +225,7 @@ export function createAgentSession(deps: AgentDeps): AgentSession {
     flushMove();
     pressedButtons.delete(event.button);
     const point = at(event, true) ?? lastPoint;
-    send(message.button(event.button, false, point));
+    sendButton(event.button, false, point);
   };
   const onWheel = (event: WheelEvent) => {
     event.preventDefault();
@@ -274,7 +296,9 @@ export function createAgentSession(deps: AgentDeps): AgentSession {
       pc.onconnectionstatechange = null;
       pc.ontrack = null;
       pc.onicegatheringstatechange = null;
+      pc.ondatachannel = null;
     }
+    moves = undefined;
     if (channel) {
       channel.onclose = null;
       channel.onmessage = null;
@@ -360,6 +384,9 @@ export function createAgentSession(deps: AgentDeps): AgentSession {
           (transceiver.receiver as any).playoutDelayHint = 0;
         } catch {}
         channel = connection.createDataChannel("input", { ordered: true });
+        connection.ondatachannel = (event) => {
+          if (event.channel.label === "moves") moves = event.channel;
+        };
         channel.onclose = () => end("disconnected");
         channel.onopen = () => {
           try {
@@ -455,9 +482,9 @@ export function createAgentSession(deps: AgentDeps): AgentSession {
 
     clickAt(fx, fy) {
       const point = { x: fx, y: fy };
-      send(message.pointer(point));
-      send(message.button(0, true, point));
-      send(message.button(0, false, point));
+      sendMove(point);
+      sendButton(0, true, point);
+      sendButton(0, false, point);
     },
 
     watchFrames(durationMs) {

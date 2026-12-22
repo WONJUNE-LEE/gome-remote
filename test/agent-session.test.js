@@ -351,15 +351,20 @@ test("the first move of a frame goes at once, the newest of the others with the 
   const h = await agentHarness();
   await h.connect();
   for (const x of [100, 200, 300, 400, 500]) move(h, x, 500);
-  const first = { type: "pointer", x: 0.1, y: 0.5 };
+  const first = { type: "pointer", x: 0.1, y: 0.5, n: 1 };
   assert.deepEqual(h.messages(), [first], "sent without waiting for the frame");
   h.flushFrame();
-  const newest = { type: "pointer", x: 0.5, y: 0.5 };
+  const newest = { type: "pointer", x: 0.5, y: 0.5, n: 2 };
   assert.deepEqual(h.messages(), [first, newest]);
   h.flushFrame();
   assert.equal(h.messages().length, 2, "a frame without a move sends nothing");
   move(h, 0, 500);
-  assert.deepEqual(h.messages().at(-1), { type: "pointer", x: 0, y: 0.5 });
+  assert.deepEqual(h.messages().at(-1), {
+    type: "pointer",
+    x: 0,
+    y: 0.5,
+    n: 3,
+  });
 });
 
 test("where the browser has raw pointer updates they are used, and a finger is not a mouse", async () => {
@@ -376,7 +381,44 @@ test("where the browser has raw pointer updates they are used, and a finger is n
   raw("touch");
   assert.deepEqual(h.messages(), []);
   raw("mouse");
-  assert.deepEqual(h.messages(), [{ type: "pointer", x: 0.3, y: 0.5 }]);
+  assert.deepEqual(h.messages(), [{ type: "pointer", x: 0.3, y: 0.5, n: 1 }]);
+});
+
+test("moves go over the agent's own channel once it offers one, except around a button", async () => {
+  const h = await agentHarness();
+  const pc = await h.connect();
+  const moves = pc.offerChannel("moves");
+  const numbers = (channel) => channel.messages().map((m) => m.n);
+  const step = (x) => {
+    move(h, x, 500);
+    h.flushFrame();
+  };
+  step(100);
+  assert.deepEqual(numbers(h.channel()), [1], "it is not open yet");
+  moves.open();
+  step(200);
+  assert.deepEqual(numbers(moves), [2]);
+  // A press sent again after a loss must not be overtaken by its own drag.
+  h.surface.fire("mousedown", { ...MIDDLE, button: 0 });
+  step(300);
+  assert.deepEqual(numbers(h.channel()), [1, 3, 4]);
+  h.advance(250);
+  step(400);
+  assert.deepEqual(numbers(moves), [2, 5], "the drag goes on without waiting");
+  h.documentNode.fire("mouseup", { ...MIDDLE, button: 0 });
+  assert.deepEqual(numbers(h.channel()), [1, 3, 4, 6]);
+  moves.close();
+  h.advance(250);
+  step(500);
+  assert.deepEqual(numbers(h.channel()).at(-1), 7, "without it as before");
+});
+
+test("another channel the agent opens is left alone", async () => {
+  const h = await agentHarness();
+  const pc = await h.connect();
+  pc.offerChannel("something else").open();
+  move(h, 100, 500);
+  assert.equal(h.messages().length, 1);
 });
 
 test("a press first sends the latest position, then the button, in that order", async () => {
@@ -392,6 +434,7 @@ test("a press first sends the latest position, then the button, in that order", 
     down: true,
     x: 0.5,
     y: 0.5,
+    n: 2,
   });
   h.flushFrame();
   assert.equal(h.messages().length, 2, "the flushed move is not sent twice");
@@ -442,7 +485,9 @@ test("a drag that ends outside the picture or the element still releases the but
   h.surface.fire("mousedown", { clientX: 900, clientY: 500, button: 0 });
   h.documentNode.fire("mouseup", { clientX: 5000, clientY: -300, button: 0 });
   const up = h.messages().filter((m) => m.type === "button" && !m.down);
-  assert.deepEqual(up, [{ type: "button", b: 0, down: false, x: 1, y: 0 }]);
+  assert.deepEqual(up, [
+    { type: "button", b: 0, down: false, x: 1, y: 0, n: 2 },
+  ]);
   // A second release of the same button is a stray event and is not sent.
   h.documentNode.fire("mouseup", { clientX: 5, clientY: 5, button: 0 });
   assert.equal(
@@ -754,9 +799,9 @@ test("clickAt sends a move, a press and a release at the same picture position",
   await h.connect();
   h.session.clickAt(0.25, 0.75);
   assert.deepEqual(h.messages().slice(-3), [
-    { type: "pointer", x: 0.25, y: 0.75 },
-    { type: "button", b: 0, down: true, x: 0.25, y: 0.75 },
-    { type: "button", b: 0, down: false, x: 0.25, y: 0.75 },
+    { type: "pointer", x: 0.25, y: 0.75, n: 1 },
+    { type: "button", b: 0, down: true, x: 0.25, y: 0.75, n: 2 },
+    { type: "button", b: 0, down: false, x: 0.25, y: 0.75, n: 3 },
   ]);
 });
 

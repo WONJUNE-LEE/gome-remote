@@ -12,6 +12,8 @@ pub const KEEPALIVE: Duration = Duration::from_millis(100);
 /// picture makes the browser show that one a refresh later.
 pub const SETTLING: Duration = Duration::from_millis(33);
 pub const SETTLED_BYTES: usize = 4_000;
+/// Some pictures never get there: the encoder went on with 5 KB for every repeat.
+pub const SETTLING_LIMIT: Duration = Duration::from_secs(1);
 /// A requested keyframe (new viewer, PLI/FIR) waits at most this long for a real frame
 /// before the last one is re-encoded as a keyframe.
 pub const KEYFRAME_WAIT: Duration = Duration::from_millis(40);
@@ -30,7 +32,8 @@ pub struct Ages {
 
 pub fn should_resubmit(ages: &Ages) -> bool {
     let age = ages.since_capture.min(ages.since_submit);
-    let repeat = if !ages.repeated || ages.last_bytes >= SETTLED_BYTES { SETTLING } else { KEEPALIVE };
+    let sharpening = ages.last_bytes >= SETTLED_BYTES && ages.since_capture < SETTLING_LIMIT;
+    let repeat = if !ages.repeated || sharpening { SETTLING } else { KEEPALIVE };
     (ages.keyframe_pending && age > KEYFRAME_WAIT) || age > repeat
 }
 
@@ -70,7 +73,7 @@ mod tests {
         assert!(!should_resubmit(&ages(68, 34, false)), "nothing left to sharpen");
         let coarse = |ms| Ages { last_bytes: SETTLED_BYTES, ..ages(ms, 34, false) };
         assert!(should_resubmit(&coarse(68)));
-        assert!(should_resubmit(&coarse(2000)), "a low rate takes its time");
+        assert!(!should_resubmit(&coarse(1000)), "but not for ever");
     }
 
     #[test]

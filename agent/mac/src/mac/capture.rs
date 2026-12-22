@@ -5,7 +5,7 @@
 use super::ffi::*;
 use crate::size::{capture_size, Size};
 use block2::RcBlock;
-use dispatch2::DispatchQueue;
+use dispatch2::{DispatchQoS, DispatchQueue, DispatchQueueAttr};
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{define_class, msg_send, AllocAnyThread, DefinedClass};
@@ -119,7 +119,9 @@ fn configuration(cfg: &CaptureConfig) -> Retained<SCStreamConfiguration> {
         let captured = capture_size(stream, super::system::native_pixels());
         conf.setWidth(captured.w as usize);
         conf.setHeight(captured.h as usize);
-        conf.setMinimumFrameInterval(CMTime { value: 1, timescale: cfg.fps, flags: CMTimeFlags::Valid, epoch: 0 });
+        // A tenth under the interval: a refresh that comes a little early is not passed over.
+        let interval = CMTime { value: 9, timescale: cfg.fps * 10, flags: CMTimeFlags::Valid, epoch: 0 };
+        conf.setMinimumFrameInterval(interval);
         conf.setPixelFormat(0x34323076); // '420v' NV12, video range
         conf.setShowsCursor(false);
         conf.setQueueDepth(cfg.queue_depth);
@@ -179,7 +181,8 @@ pub fn start(cfg: CaptureConfig, on_frame: FrameFn, on_stop: StopFn) -> Result<B
             &conf,
             Some(ProtocolObject::from_ref(&*output)),
         );
-        let queue = DispatchQueue::new("net.gome.remote-agent.capture", None);
+        let first = DispatchQueueAttr::with_qos_class(None, DispatchQoS::UserInteractive, 0);
+        let queue = DispatchQueue::new("net.gome.remote-agent.capture", Some(&first));
         stream
             .addStreamOutput_type_sampleHandlerQueue_error(
                 ProtocolObject::from_ref(&*output),

@@ -20,7 +20,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use str0m::bwe::Bitrate;
 use str0m::change::SdpOffer;
-use str0m::channel::ChannelId;
+use str0m::channel::{ChannelConfig, ChannelId, Reliability};
 use str0m::media::{Frequency, MediaTime, Mid};
 use str0m::net::{Protocol, Receive};
 use str0m::rtp::{AbsCaptureTime, Extension};
@@ -35,6 +35,10 @@ pub const SOCKET_BUFFER: usize = 4 << 20;
 /// times larger; queued one behind the other they made everything after them 250 ms late for half
 /// a second.
 const BEHIND: Duration = Duration::from_millis(20);
+/// The channel this side opens for the pointer's moves. On the page's ordered, reliable `input`
+/// channel one lost packet holds back every move behind it until it was sent again, so a dragged
+/// window stops and then jumps. Here a lost move is simply passed over by the next one.
+const MOVES: &str = "moves";
 /// How often the bandwidth estimate is looked at. It is read from the statistics because that is
 /// the value the pacer works with; `EgressBitrateEstimate` reports an average over three seconds,
 /// so a collapse was noticed long after it had slowed everything down.
@@ -297,6 +301,7 @@ pub fn accept(
         let alive = alive.clone();
         socket.set_read_timeout(Some(Duration::from_millis(500)))?;
         std::thread::spawn(move || {
+            crate::priority::interactive();
             let mut buf = vec![0u8; 2048];
             while alive.load(Relaxed) {
                 if let Ok((n, source)) = socket.recv_from(&mut buf) {
@@ -321,6 +326,7 @@ pub fn accept(
     let thread_alive = alive.clone();
     let thread_replaced = replaced;
     std::thread::spawn(move || {
+        crate::priority::interactive();
         // The guard runs `closed` on every way out, a panic included, exactly once.
         let _released = ReleaseOnDrop { alive: thread_alive.clone(), hooks: hooks.clone() };
         let signals = Signals::production(&thread_alive, &repair, &thread_replaced);
@@ -467,6 +473,8 @@ fn run(
     let mut rtx_configured = false;
     let mut last_rx = Instant::now();
     let mut channel: Option<ChannelId> = None;
+    let mut moves_offered = false;
+    let mut believed = 0;
     let mut silence = Silence::default();
     // A socket that fails does so for every packet: a line a second, not a line per packet.
     let (mut send_log, mut write_log, mut restart_log) =
@@ -510,16 +518,39 @@ fn run(
                     Event::PeerStats(stats) => {
                         if let Some(estimate) = stats.bwe_tx.filter(|_| connected) {
                             let (bps, loss) = (estimate.as_u64(), stats.egress_loss_fraction.unwrap_or(0.0));
-                            let verdict = sending.path.judge(Instant::now(), bps, loss);
+                            let now = Instant::now();
+                            if let Some(trip) = stats.rtt {
+                                sending.path.trip(now, trip);
+                            }
+                            let verdict = sending.path.judge(now, bps, loss);
+                            if verdict.bps < believed {
+                                // At most a few lines a second, and only while the path is slow.
+                                println!(
+                                    "[peer] the path is slower: {believed} to {} bps, loss {:.0} %, round trip {:?} (best {:?})",
+                                    verdict.bps,
+                                    loss * 100.0,
+                                    stats.rtt.unwrap_or_default(),
+                                    sending.path.best_trip().unwrap_or_default()
+                                );
+                            }
+                            believed = verdict.bps;
                             handle_estimate(&mut rtc, hooks, verdict, &mut restart_log, bps);
                         }
                     }
-                    Event::ChannelOpen(id, _) => {
+                    Event::ChannelOpen(id, label) if label != MOVES => {
                         channel = Some(id);
+                        if !std::mem::replace(&mut moves_offered, true) {
+                            rtc.direct_api().create_data_channel(ChannelConfig {
+                                label: MOVES.into(),
+                                ordered: false,
+                                reliability: Reliability::MaxRetransmits { retransmits: 0 },
+                                ..ChannelConfig::default()
+                            });
+                        }
                         hooks.channel_open();
                     }
                     Event::ChannelData(data) => hooks.input(&data.data),
-                    Event::ChannelClose(_) => hooks.input_closed(),
+                    Event::ChannelClose(id) if Some(id) == channel => hooks.input_closed(),
                     Event::Closed => return Ok(()),
                     _ => {}
                 },
@@ -902,6 +933,8 @@ pub(crate) mod tests {
         mid: Mid,
         connected: bool,
         channel_open: bool,
+        /// The channel the agent opened for the moves.
+        moves: Option<ChannelId>,
         pictures: usize,
         /// Every message the agent sent over the data channel, as text.
         notices: Vec<String>,
@@ -920,6 +953,7 @@ pub(crate) mod tests {
                         let _ = b.socket.send_to(&t.contents, t.destination);
                     }
                     Output::Event(Event::Connected) => b.connected = true,
+                    Output::Event(Event::ChannelOpen(id, label)) if label == MOVES => b.moves = Some(id),
                     Output::Event(Event::ChannelOpen(..)) => b.channel_open = true,
                     Output::Event(Event::MediaData(_)) => b.pictures += 1,
                     Output::Event(Event::ChannelData(data)) => {
@@ -1011,6 +1045,7 @@ pub(crate) mod tests {
                 mid,
                 connected: false,
                 channel_open: false,
+                moves: None,
                 pictures: 0,
                 notices: Vec::new(),
                 notice_binary: Vec::new(),
@@ -1167,6 +1202,22 @@ pub(crate) mod tests {
         assert_eq!(call.browser.notices, ["ok"]);
         assert!(call.handle.is_alive());
         assert!(!call.finished());
+    }
+
+    #[test]
+    fn the_agent_opens_a_channel_for_the_moves_and_its_end_is_not_the_end_of_the_input() {
+        let mut call = Call::start(IDLE_LIMIT);
+        call.connect();
+        assert!(call.until(Duration::from_secs(10), |c| c.browser.moves.is_some()), "no channel for the moves");
+        let moves = call.browser.moves.unwrap();
+        let text = r#"{"type":"pointer","x":0.5,"y":0.5,"n":1}"#;
+        assert!(call.browser.rtc.channel(moves).unwrap().write(false, text.as_bytes()).unwrap());
+        let arrived = |c: &Call| c.hooks.inputs.lock().unwrap().iter().any(|data| data == text.as_bytes());
+        assert!(call.until(Duration::from_secs(5), arrived), "a move did not reach the session");
+        call.browser.rtc.direct_api().close_data_channel(moves);
+        call.until(Duration::from_millis(500), |_| false);
+        assert_eq!(call.hooks.input_closed.load(SeqCst), 0, "what is held down stays down");
+        assert_eq!(call.hooks.channel_opens.load(SeqCst), 1);
     }
 
     #[test]

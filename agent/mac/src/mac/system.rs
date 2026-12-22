@@ -67,6 +67,15 @@ pub fn console_locked() -> bool {
     }
 }
 
+/// How often the main display refreshes, in hertz. `None` when it does not say (some report 0).
+pub fn refresh_rate() -> Option<f64> {
+    let mode = Cf(unsafe { CGDisplayCopyDisplayMode(CGMainDisplayID()) });
+    if mode.0.is_null() {
+        return None;
+    }
+    Some(unsafe { CGDisplayModeGetRefreshRate(mode.0) }).filter(|hz| *hz > 0.0)
+}
+
 /// The main display's size in real pixels (a 4K panel shown as 1920x1080 points is 3840x2160).
 pub fn native_pixels() -> Option<Size> {
     unsafe {

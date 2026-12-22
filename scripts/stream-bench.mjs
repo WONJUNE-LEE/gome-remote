@@ -9,7 +9,9 @@
 // Delays are from the capture to the browser having the whole frame ("arrived") and to its place
 // on the screen ("shown"). The two clocks are compared over the control port, which is good to a
 // few ms. An agent without /now is measured against its fastest frames instead.
-// LIMIT_MBPS and JITTER_MS put a slower or unsteady path in between.
+// DRAG=1 drags the window of an agent started with SCENE=drag instead: from the pointer's move to
+// the window on the screen. LIMIT_MBPS, JITTER_MS, LOSS (percent) and BURST_MS
+// (everything lost for that long, about once a second) put a slower or unsteady path in between.
 import { createRequire } from "node:module";
 import { createSocket } from "node:dgram";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -26,6 +28,45 @@ const size = process.argv[3] || "2130x1198";
 const control = process.env.CONTROL || "http://127.0.0.1:18479";
 const limit = Number(process.env.LIMIT_MBPS || 0);
 const jitter = Number(process.env.JITTER_MS || 0);
+const loss = Number(process.env.LOSS || 0) / 100;
+const burst = Number(process.env.BURST_MS || 0);
+const drag = process.env.DRAG === "1";
+
+// From the moment the pointer was at a place to the moment the window is shown there.
+function reportDrag() {
+  const list = (values, digits = 0) => {
+    const v = [...values].sort((a, b) => a - b);
+    return [0.5, 0.9, 0.99, 1]
+      .map((p) =>
+        v[Math.min(v.length - 1, Math.floor(v.length * p))].toFixed(digits),
+      )
+      .join(" ");
+  };
+  const start = result.seen[0][1] + 2500;
+  const shown = [];
+  for (const [n, , at] of result.seen)
+    if (result.moved[n - 1] && at > start && n !== shown.at(-1)?.n)
+      shown.push({ n, at, lag: at - result.moved[n - 1][0] });
+  const seconds = (shown.at(-1).at - shown[0].at) / 1000;
+  const gaps = shown.slice(1).map((s, i) => s.at - shown[i].at);
+  const mean = shown.reduce((sum, s) => sum + s.lag, 0) / shown.length;
+  const uneven = Math.sqrt(
+    shown.reduce((sum, s) => sum + (s.lag - mean) ** 2, 0) / shown.length,
+  );
+  const backwards = shown.filter((s, i) => i && s.n < shown[i - 1].n).length;
+  const kb = log.encoded
+    .filter(([at]) => at > 2500)
+    .map(([, bytes]) => bytes / 1000);
+  const rates = log.rates
+    .filter(([at, kind]) => kind === "e" && at > 2500)
+    .map(([, , bps]) => bps / 1e6);
+  console.log(
+    `drag${limit ? `, ${limit} Mbit/s` : ""}${jitter ? `, stalls of ~${jitter} ms` : ""}${loss ? `, ${loss * 100} % loss` : ""}${burst ? `, all lost for ~${burst} ms` : ""}: ` +
+      `${(shown.length / seconds).toFixed(0)} pictures/s; lag ms p50/90/99/max ${list(shown.map((s) => s.lag))}, uneven by ${uneven.toFixed(0)}; ` +
+      `gaps ${list(gaps)}; over 50 ms ${(gaps.filter((g) => g > 50).length / seconds).toFixed(1)}/s; backwards ${backwards}; ` +
+      `KB a frame ${list(kb)}; path min ${Math.min(...rates).toFixed(1)} median ${list(rates, 1).split(" ")[0]} Mbit/s; lost ${result.stats.packetsLost}`,
+  );
+}
 
 // Two pages of 3840x5400 below each other, as NV12: this repository's code in a dark editor and
 // its README as a light web page.
@@ -98,10 +139,13 @@ async function slowPath(ip, port) {
   let dropped = 0;
   const now = () => performance.now();
   const queue = [];
+  const back = [];
   const pump = () => {
     const t = now();
     while (queue.length && queue[0].at <= t)
       near.send(queue.shift().data, peer.port, peer.address);
+    while (back.length && back[0].at <= t)
+      far.send(back.shift().data, port, ip);
   };
   setInterval(pump, 1);
   if (jitter)
@@ -114,8 +158,20 @@ async function slowPath(ip, port) {
         200 + Math.random() * 800,
       );
     })();
+  let deafUntil = 0;
+  if (burst)
+    (function deaf() {
+      setTimeout(
+        () => {
+          deafUntil = now() + burst * (0.5 + Math.random());
+          deaf();
+        },
+        500 + Math.random() * 1000,
+      );
+    })();
+  const isLost = () => now() < deafUntil || Math.random() < loss;
   far.on("message", (data) => {
-    if (!peer) return;
+    if (!peer || isLost()) return;
     const t = now();
     let at = Math.max(t, stallUntil);
     if (limit) {
@@ -133,7 +189,9 @@ async function slowPath(ip, port) {
   });
   near.on("message", (data, from) => {
     peer = from;
-    far.send(data, port, ip);
+    if (isLost()) return;
+    back.push({ at: Math.max(now(), stallUntil), data });
+    pump();
   });
   await new Promise((done) => near.bind(0, "127.0.0.1", done));
   return { port: near.address().port, dropped: () => dropped };
@@ -149,7 +207,7 @@ await page.exposeFunction("signal", async (sdp) => {
     await fetch(`${control}/offer/${size}`, { method: "POST", body: sdp })
   ).text();
   if (!answer.startsWith("v=0")) throw new Error(answer);
-  if (!limit && !jitter) return answer;
+  if (!limit && !jitter && !loss && !burst) return answer;
   const candidate = /^(a=candidate:\S+ \d+ udp \d+ )(\S+) (\d+)(?= typ host)/im;
   const [, head, ip, port] = candidate.exec(answer);
   slow = await slowPath(ip, Number(port));
@@ -159,116 +217,151 @@ await page.exposeFunction("agentClock", async () => {
   const text = await (await fetch(`${control}/now`)).text();
   return text ? Number(text) : null;
 });
-const result = await page.evaluate(async (seconds) => {
-  const video = document.createElement("video");
-  Object.assign(video, { muted: true, autoplay: true, playsInline: true });
-  video.style.cssText = "width:100vw;height:100vh;object-fit:contain";
-  document.body.style.margin = 0;
-  document.body.append(video);
-  const pc = new RTCPeerConnection({ iceServers: [] });
-  const transceiver = pc.addTransceiver("video", { direction: "recvonly" });
-  const codecs = RTCRtpReceiver.getCapabilities("video").codecs;
-  transceiver.setCodecPreferences(
-    codecs.filter((c) => /h264|rtx/i.test(c.mimeType)),
-  );
-  transceiver.receiver.jitterBufferTarget = 0;
-  pc.createDataChannel("input", { ordered: true });
-  pc.ontrack = (e) => (video.srcObject = new MediaStream([e.track]));
-  await pc.setLocalDescription(await pc.createOffer());
-  await new Promise((r) =>
-    pc.iceGatheringState === "complete" ? r() : setTimeout(r, 600),
-  );
-  await pc.setRemoteDescription({
-    type: "answer",
-    sdp: await window.signal(pc.localDescription.sdp),
-  });
-  const CELLS = 20;
-  const canvas = new OffscreenCanvas(CELLS * 4, 4);
-  const context = canvas.getContext("2d", { willReadFrequently: true });
-  const seen = [];
-  const read = () => {
-    const cell = (64 / 3840) * video.videoWidth;
-    context.drawImage(video, 0, 0, CELLS * cell, cell, 0, 0, CELLS * 4, 4);
-    const d = context.getImageData(0, 2, CELLS * 4, 1).data;
-    const bit = (i) => (d[(i * 4 + 2) * 4 + 1] > 128 ? 1 : 0);
-    let id = 0;
-    let ones = 0;
-    for (let i = 0; i < 16; i++) if (bit(i + 2)) ((id |= 1 << i), ones++);
-    return bit(0) && !bit(1) && bit(18) === ones % 2 && bit(19) !== bit(18)
-      ? id
-      : -1;
-  };
-  const start = performance.now();
-  // The picture of every still period 600 ms after its last change (what the eye rests on).
-  const stills = [];
-  let lastId = -1;
-  let changedAt = 0;
-  const still = () => {
-    if (lastId < 0 || performance.now() - changedAt < 600 || stills.length >= 6)
-      return;
-    if (stills.some(([id]) => id === lastId)) return;
-    const shot = new OffscreenCanvas(video.videoWidth, video.videoHeight);
-    shot.getContext("2d").drawImage(video, 0, 0);
-    stills.push([lastId, shot]);
-  };
-  const receiver = [];
-  const inbound = async () => {
-    let stats;
-    (await pc.getStats()).forEach((s) => {
-      if (s.type === "inbound-rtp" && s.kind === "video") stats = { ...s };
-    });
-    return stats;
-  };
-  const watching = setInterval(
-    async () => receiver.push([performance.now(), await inbound()]),
-    1000,
-  );
-  await new Promise((done) => {
-    const tick = (now, m) => {
-      const id = read();
-      seen.push([id, m.receiveTime ?? now, m.expectedDisplayTime]);
-      if (id !== lastId) ((lastId = id), (changedAt = performance.now()));
-      else if (id >= 0) still();
-      if (now - start > seconds * 1000) done();
-      else video.requestVideoFrameCallback(tick);
-    };
-    video.requestVideoFrameCallback(tick);
-    setTimeout(done, seconds * 1000 + 3000);
-  });
-  clearInterval(watching);
-  let offset;
-  let best = 1e9;
-  for (let i = 0; i < 40; i++) {
-    const before = performance.now();
-    const theirs = await window.agentClock();
-    const took = performance.now() - before;
-    if (theirs !== null && took < best)
-      ((best = took), (offset = before + took / 2 - theirs));
-  }
-  const stats = await inbound();
-  const pictures = [];
-  for (const [id, shot] of stills) {
-    const bytes = new Uint8Array(
-      await (await shot.convertToBlob()).arrayBuffer(),
+const result = await page.evaluate(
+  async ([seconds, drag]) => {
+    const video = document.createElement("video");
+    Object.assign(video, { muted: true, autoplay: true, playsInline: true });
+    video.style.cssText = "width:100vw;height:100vh;object-fit:contain";
+    document.body.style.margin = 0;
+    document.body.append(video);
+    const pc = new RTCPeerConnection({ iceServers: [] });
+    const transceiver = pc.addTransceiver("video", { direction: "recvonly" });
+    const codecs = RTCRtpReceiver.getCapabilities("video").codecs;
+    transceiver.setCodecPreferences(
+      codecs.filter((c) => /h264|rtx/i.test(c.mimeType)),
     );
-    let text = "";
-    for (let i = 0; i < bytes.length; i += 8192)
-      text += String.fromCharCode(...bytes.subarray(i, i + 8192));
-    pictures.push([id, btoa(text)]);
-  }
-  return {
-    seen,
-    stats,
-    receiver,
-    pictures,
-    offset,
-    best,
-    size: [video.videoWidth, video.videoHeight],
-  };
-}, seconds);
+    transceiver.receiver.jitterBufferTarget = 0;
+    const input = pc.createDataChannel("input", { ordered: true });
+    // An agent may open a channel of its own for the moves; the page uses it when it is there.
+    let moves = input;
+    pc.ondatachannel = (e) => {
+      if (e.channel.label === "moves") moves = e.channel;
+    };
+    pc.ontrack = (e) => (video.srcObject = new MediaStream([e.track]));
+    await pc.setLocalDescription(await pc.createOffer());
+    await new Promise((r) =>
+      pc.iceGatheringState === "complete" ? r() : setTimeout(r, 600),
+    );
+    await pc.setRemoteDescription({
+      type: "answer",
+      sdp: await window.signal(pc.localDescription.sdp),
+    });
+    const CELLS = 20;
+    const canvas = new OffscreenCanvas(CELLS * 4, 4);
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    const seen = [];
+    const read = () => {
+      const cell = (64 / 3840) * video.videoWidth;
+      context.drawImage(video, 0, 0, CELLS * cell, cell, 0, 0, CELLS * 4, 4);
+      const d = context.getImageData(0, 2, CELLS * 4, 1).data;
+      const bit = (i) => (d[(i * 4 + 2) * 4 + 1] > 128 ? 1 : 0);
+      let id = 0;
+      let ones = 0;
+      for (let i = 0; i < 16; i++) if (bit(i + 2)) ((id |= 1 << i), ones++);
+      return bit(0) && !bit(1) && bit(18) === ones % 2 && bit(19) !== bit(18)
+        ? id
+        : -1;
+    };
+    const start = performance.now();
+    // The picture of every still period 600 ms after its last change (what the eye rests on).
+    const stills = [];
+    let lastId = -1;
+    let changedAt = 0;
+    const still = () => {
+      if (
+        lastId < 0 ||
+        performance.now() - changedAt < 600 ||
+        stills.length >= 6
+      )
+        return;
+      if (stills.some(([id]) => id === lastId)) return;
+      const shot = new OffscreenCanvas(video.videoWidth, video.videoHeight);
+      shot.getContext("2d").drawImage(video, 0, 0);
+      stills.push([lastId, shot]);
+    };
+    const receiver = [];
+    const inbound = async () => {
+      let stats;
+      (await pc.getStats()).forEach((s) => {
+        if (s.type === "inbound-rtp" && s.kind === "video") stats = { ...s };
+      });
+      return stats;
+    };
+    // A hand moves the window back and forth; a mouse reports 125 times a second.
+    const moved = [];
+    const mover =
+      drag &&
+      setInterval(() => {
+        if (moves.readyState !== "open") return;
+        const n = moved.length + 1;
+        const x = 0.25 + 0.2 * Math.sin((performance.now() / 1000) * 2.2);
+        moved.push([performance.now(), x]);
+        moves.send(
+          JSON.stringify({ type: "pointer", x, y: 0.3 + n * 1e-7, n }),
+        );
+      }, 8);
+    const watching = setInterval(
+      async () => receiver.push([performance.now(), await inbound()]),
+      1000,
+    );
+    await new Promise((done) => {
+      const tick = (now, m) => {
+        const id = read();
+        seen.push([id, m.receiveTime ?? now, m.expectedDisplayTime]);
+        if (id !== lastId) ((lastId = id), (changedAt = performance.now()));
+        else if (id >= 0) still();
+        if (now - start > seconds * 1000) done();
+        else video.requestVideoFrameCallback(tick);
+      };
+      video.requestVideoFrameCallback(tick);
+      setTimeout(done, seconds * 1000 + 3000);
+    });
+    clearInterval(watching);
+    if (mover) clearInterval(mover);
+    let offset;
+    let best = 1e9;
+    for (let i = 0; i < 40; i++) {
+      const before = performance.now();
+      const theirs = await window.agentClock();
+      const took = performance.now() - before;
+      if (theirs !== null && took < best)
+        ((best = took), (offset = before + took / 2 - theirs));
+    }
+    const stats = await inbound();
+    const pictures = [];
+    for (const [id, shot] of stills) {
+      const bytes = new Uint8Array(
+        await (await shot.convertToBlob()).arrayBuffer(),
+      );
+      let text = "";
+      for (let i = 0; i < bytes.length; i += 8192)
+        text += String.fromCharCode(...bytes.subarray(i, i + 8192));
+      pictures.push([id, btoa(text)]);
+    }
+    return {
+      seen,
+      moved,
+      stats,
+      receiver,
+      pictures,
+      offset,
+      best,
+      size: [video.videoWidth, video.videoHeight],
+    };
+  },
+  [seconds, drag],
+);
 const log = await (await fetch(`${control}/log`)).json();
 await browser.close();
 
+if (drag) {
+  reportDrag();
+  if (process.env.OUT) {
+    delete result.pictures;
+    writeFileSync(process.env.OUT, JSON.stringify({ result, log }));
+  }
+  process.exit(0);
+}
 const sent = new Map(log.frames.map(([id, at, what]) => [id, { at, what }]));
 const frames = [];
 const known = new Set();

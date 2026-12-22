@@ -172,6 +172,12 @@ export async function agentHarness({
       this.channels.push(channel);
       return channel;
     }
+    // The agent opens a channel of its own.
+    offerChannel(label) {
+      const channel = new FakeChannel(label);
+      this.ondatachannel?.({ channel });
+      return channel;
+    }
     async createOffer() {
       return { type: "offer", sdp: "v=0\r\no=offer" };
     }

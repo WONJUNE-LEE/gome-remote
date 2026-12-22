@@ -216,9 +216,11 @@ export function splitText(text: string, max = 2000): string[] {
 
 // The wire format (agent/mac, src/protocol.rs). Buttons follow MouseEvent.button.
 export const message = {
-  pointer: (p: Point) => JSON.stringify({ type: "pointer", x: p.x, y: p.y }),
-  button: (b: number, down: boolean, p: Point) =>
-    JSON.stringify({ type: "button", b, down, x: p.x, y: p.y }),
+  // `n` counts moves and buttons together: a move that arrives late is known by it.
+  pointer: (p: Point, n: number) =>
+    JSON.stringify({ type: "pointer", x: p.x, y: p.y, n }),
+  button: (b: number, down: boolean, p: Point, n: number) =>
+    JSON.stringify({ type: "button", b, down, x: p.x, y: p.y, n }),
   wheel: (d: Point) => JSON.stringify({ type: "wheel", dx: d.x, dy: d.y }),
   key: (code: string, down: boolean) =>
     JSON.stringify({ type: "key", code, down }),

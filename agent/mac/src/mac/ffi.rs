@@ -272,6 +272,7 @@ extern "C" {
     pub fn CGDisplayCopyDisplayMode(d: u32) -> CFTypeRef;
     pub fn CGDisplayModeGetPixelWidth(mode: CFTypeRef) -> usize;
     pub fn CGDisplayModeGetPixelHeight(mode: CFTypeRef) -> usize;
+    pub fn CGDisplayModeGetRefreshRate(mode: CFTypeRef) -> f64;
     pub fn CGEventCreateKeyboardEvent(src: CFTypeRef, key: u16, down: bool) -> CFTypeRef;
     pub fn CGEventKeyboardSetUnicodeString(ev: CFTypeRef, len: usize, chars: *const u16);
     pub fn CGEventSetFlags(ev: CFTypeRef, flags: u64);

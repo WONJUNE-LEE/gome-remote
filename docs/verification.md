@@ -330,6 +330,22 @@ How to run them:
   equally sharp (within 0.1 dB). With the path limited to 8 Mbit/s 13 % of the typed characters were shown
   before and all of them after. WebKit on the Mac held each frame 85 ms before and 6 ms after.
   Not covered: ScreenCaptureKit itself, the desktop apps, and input.
+- Dragging a window, 2026-12-23 (agent 0.2.3 against 0.2.2). The owner reported stutter, most of all
+  while dragging. `SCENE=drag` in `stream_bench.rs` measures the whole way round: the browser's pointer
+  moves a synthetic window, and the picture carries the number of the move it answers.
+  - The path loses everything for some 25 ms about once a second (what Wi-Fi does), two runs each in
+    turn: 39 and 40 pictures a second before, 55 and 56 after; from the move to the picture, 90th
+    percentile 95 and 120 ms before, 58 and 54 after; stops over 50 ms 3.1 and 2.2 a second before,
+    0.7 and 1.1 after. The believed rate sank to 2.0 Mbit/s before and stayed over 27 after.
+  - The Mac with a load of 56 on 10 cores (simulator tests), nothing else in the way: 15 and 14 pictures a
+    second before, 19 and 23 after. Both are bad: the Tailscale daemon that carries the stream waits for
+    the processor as well.
+  - Pointer moves alone, Chrome to the agent's injector on one Linux host with 5 % loss: 8 stops over
+    50 ms in 14 s before, none after.
+  - One recorded stream replayed on one Linux host: at 60 fps more than one picture in ten stayed for two
+    refreshes, at 120 fewer. Without the 15 % cap on resends nothing changed, so it stays.
+  Not covered: ScreenCaptureKit at 120 fps, the desktop apps, and what the higher priority of the
+  agent's threads does by itself.
 - Agent V2 (Windows app) and Agent V3 (Mac app). (Both against S1 and S5.)
 - Agent V4. Agent states: lock screen (unlocking through the agent, P1), display sleep, takeover, agent restart, nothing left
   pressed after a session, missing permission. Run 2026-10-16 against the operational install

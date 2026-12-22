@@ -19,8 +19,8 @@ const { message, parseAgentMessage, parseNotice } = input;
 
 // How the page builds each message from the values the fixture carries.
 const build = {
-  pointer: (m) => message.pointer({ x: m.x, y: m.y }),
-  button: (m) => message.button(m.b, m.down, { x: m.x, y: m.y }),
+  pointer: (m) => message.pointer({ x: m.x, y: m.y }, m.n),
+  button: (m) => message.button(m.b, m.down, { x: m.x, y: m.y }, m.n),
   wheel: (m) => message.wheel({ x: m.dx, y: m.dy }),
   key: (m) => message.key(m.code, m.down),
   text: (m) => message.text(m.s),

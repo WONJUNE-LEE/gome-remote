@@ -97,7 +97,7 @@ impl Pipeline {
     /// Starts capturing at `size`, or re-targets a running capture at `target` and the new size.
     pub fn start(&self, size: Size, bitrate: u32, target: Arc<dyn FrameTarget>) -> Result<(), String> {
         let inner = &self.inner;
-        *inner.plan.lock().unwrap() = Plan { size, fps: fps_for(size), bitrate };
+        *inner.plan.lock().unwrap() = Plan { size, fps: fps_for(size, system::refresh_rate()), bitrate };
         *inner.sink.lock().unwrap() = Some(target);
         if inner.running.load(Relaxed) {
             self.apply_plan()?;
@@ -142,7 +142,7 @@ impl Pipeline {
         {
             let mut plan = self.inner.plan.lock().unwrap();
             plan.size = size;
-            plan.fps = fps_for(size);
+            plan.fps = fps_for(size, system::refresh_rate());
             plan.bitrate = plan.bitrate.min(bitrate_cap);
         }
         self.apply_plan()
@@ -363,6 +363,7 @@ impl Pipeline {
     /// when a keyframe is pending, to sharpen a picture that has just come to rest, and as a
     /// low-rate keepalive on a still screen (`keepalive`). A frame that was held back goes out here.
     fn keepalive_loop(&self, epoch: u64) {
+        crate::priority::interactive();
         let inner = &self.inner;
         // The counters run across sessions: start from their current values, not from zero.
         let mut report = StatsReport::begin(Instant::now(), &inner.sent);
