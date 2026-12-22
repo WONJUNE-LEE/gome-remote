@@ -140,11 +140,11 @@ export function createAgentSession(deps: AgentDeps): AgentSession {
   const send = (text: string) =>
     (deps.gate ?? ((run) => run()))(() => sendNow(text));
 
-  // ---- pointer moves are coalesced to one per animation frame, and ordered before clicks ----
+  // ---- pointer moves: the first of a frame goes at once, the newest of the rest with the next
+  // frame; all of them are ordered before clicks ----
   let pendingMove: { x: number; y: number } | undefined;
   let moveScheduled = false;
   const flushMove = () => {
-    moveScheduled = false;
     if (!pendingMove) return;
     const point = pendingMove;
     pendingMove = undefined;
@@ -154,10 +154,15 @@ export function createAgentSession(deps: AgentDeps): AgentSession {
   const queueMove = (point: { x: number; y: number }) => {
     pendingMove = point;
     if (moveScheduled) return;
+    flushMove();
     moveScheduled = true;
+    const nextFrame = () => {
+      moveScheduled = false;
+      flushMove();
+    };
     if (typeof requestAnimationFrame === "function")
-      requestAnimationFrame(flushMove);
-    else setTimeout(flushMove, 16);
+      requestAnimationFrame(nextFrame);
+    else setTimeout(nextFrame, 16);
   };
 
   const box = () => {
@@ -175,6 +180,8 @@ export function createAgentSession(deps: AgentDeps): AgentSession {
 
   // ---- input listeners ----
   const onMouseMove = (event: MouseEvent) => {
+    // A touch also comes as a pointer move; only what moves a mouse pointer counts.
+    if ((event as PointerEvent).pointerType === "touch") return;
     const point = at(event, true);
     if (point) queueMove(point);
   };
@@ -237,7 +244,10 @@ export function createAgentSession(deps: AgentDeps): AgentSession {
   const onContextMenu = (event: Event) => event.preventDefault();
   const onBlur = () => release();
 
-  surface.addEventListener("mousemove", onMouseMove);
+  // Chromium holds `mousemove` back until the next frame; `pointerrawupdate` it sends at once.
+  const moveEvent =
+    "onpointerrawupdate" in surface ? "pointerrawupdate" : "mousemove";
+  surface.addEventListener(moveEvent, onMouseMove as EventListener);
   surface.addEventListener("mousedown", onMouseDown);
   document.addEventListener("mouseup", onMouseUp);
   surface.addEventListener("wheel", onWheel, { passive: false });

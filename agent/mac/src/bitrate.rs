@@ -2,22 +2,138 @@
 //! follow the estimate down at once, climb back more carefully, never below the floor or
 //! above the pixel-count ceiling.
 
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
+
 pub const FLOOR_BPS: u32 = 2_000_000;
 /// Headroom left under the estimate for retransmissions and keyframes.
 const USE_FRACTION: f64 = 0.85;
 /// A change smaller than this is not worth reconfiguring the encoder for.
 const MIN_STEP: f64 = 0.10;
 
-/// The sender-side estimator reads far too low when the screen is nearly still: it sets the
-/// estimate to 0.85 x the acknowledged bitrate on a delay overuse, and a still screen sends a
-/// few hundred kbit/s, so one keyframe burst takes it to tens of kbit/s. str0m paces at 1.1 x the
-/// estimate, so the next keyframe or click frame then waits for seconds (measured with the
-/// receive path limited to 5 Mbit/s: estimates down to 10 kbit/s, clicks of 1 s, freezes). An
-/// estimate under what the encoder sends at its floor cannot describe the path (below about
-/// 3 Mbit/s is outside support): the estimator is restarted at the floor, which is also the
-/// slowest pacing rate that still carries the stream. `Some(rate)` when it should restart.
-pub fn estimator_restart(estimate_bps: u64) -> Option<u32> {
-    (estimate_bps < FLOOR_BPS as u64).then_some(FLOOR_BPS)
+/// How far over the stream's own ceiling the path is explored: str0m paces at 1.1 x its estimate,
+/// so an estimate no higher than the encoder's rate makes every large frame (a window that opens,
+/// the first frame of a scroll) and whatever follows it wait 100 to 150 ms.
+const PACING_HEADROOM: u32 = 4;
+/// A drop of the estimate is believed only when the path was kept busy this long: with half of
+/// what it is believed to carry, or with `LOAD_BPS` where that is less. One large frame (a window
+/// that opens) is not enough.
+const LOAD_WINDOW: Duration = Duration::from_millis(500);
+const LOAD_BPS: u32 = 8_000_000;
+/// ... or when this much of what was sent got lost, if that was more than a still screen sends
+/// (where a single lost packet is a tenth of a second's).
+const LOSS: f32 = 0.10;
+const LOSS_BYTES: u64 = 60_000;
+/// No probes for this long after an estimate was not believed: on Wi-Fi a probe of 15 ms often
+/// reads low as well, and the estimator would be restarted again and again.
+const PROBE_PAUSE: Duration = Duration::from_secs(5);
+/// str0m's pacer sends at this many times its estimate.
+const PACING_FACTOR: f64 = 1.1;
+
+/// What to do with a new estimate. `bps` is what the encoder is told, `desired` str0m's desired
+/// bitrate: it probes up to twice as high.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Verdict {
+    pub bps: u32,
+    pub desired: u32,
+    /// The estimator has to start over at `bps`.
+    pub restart: bool,
+}
+
+/// What the path is believed to carry.
+///
+/// On a delay overuse str0m sets its estimate to 0.85 x the acknowledged bitrate. A nearly still
+/// screen sends a few hundred kbit/s, so one late packet on a Wi-Fi path that carries 80 Mbit/s
+/// takes the estimate to tens of kbit/s, and the next scroll begins blurred, short of frames and
+/// paced at that rate. A drop is therefore believed only when the path was under load; otherwise
+/// the estimator is restarted at the last rate that was believed. When the path did get slower
+/// meanwhile, the first real load shows it.
+pub struct PathRate {
+    ceiling: u32,
+    believed: u32,
+    sent: VecDeque<(Instant, usize)>,
+    /// When the pacer will have sent everything it was given.
+    clear_at: Option<Instant>,
+    /// A drop was believed: the path is explored again as soon as it is idle.
+    dropped: bool,
+    quiet_until: Option<Instant>,
+}
+
+impl PathRate {
+    /// `initial` is where the estimator starts, `cap` the stream's bitrate ceiling.
+    pub fn new(initial: u32, cap: u32) -> Self {
+        PathRate {
+            ceiling: cap.saturating_mul(PACING_HEADROOM),
+            believed: initial.max(FLOOR_BPS),
+            sent: VecDeque::new(),
+            clear_at: None,
+            dropped: false,
+            quiet_until: None,
+        }
+    }
+
+    /// Probes go to twice what is believed (a probe is a burst that a slow path has to swallow)
+    /// and never over the ceiling.
+    pub fn desired(&self) -> u32 {
+        self.believed.min(self.ceiling / 2)
+    }
+
+    /// A frame of `bytes` was handed to the connection. Returns when the pacer is done with it.
+    pub fn sent(&mut self, now: Instant, bytes: usize) -> Instant {
+        self.sent.push_back((now, bytes));
+        self.forget(now);
+        let takes = Duration::from_secs_f64(bytes as f64 * 8.0 / (self.believed as f64 * PACING_FACTOR));
+        let clear_at = self.clear_at.map_or(now, |at| at.max(now)) + takes;
+        self.clear_at = Some(clear_at);
+        clear_at
+    }
+
+    fn forget(&mut self, now: Instant) {
+        while self.sent.front().is_some_and(|(at, _)| now.saturating_duration_since(*at) > LOAD_WINDOW) {
+            self.sent.pop_front();
+        }
+    }
+
+    /// The lowest rate a drop may lead to now, or `None` when the path had too little to do for a
+    /// drop to mean anything. Without loss it is half of what was believed: the acknowledged
+    /// bitrate the estimate comes from is that of the last 150 ms, and a Wi-Fi path that pauses
+    /// for 100 ms in the middle of a scroll takes it from 80 to 2 Mbit/s. A path that really is
+    /// slower halves the rate again half a second later.
+    fn lowest(&mut self, now: Instant, loss: f32) -> Option<u32> {
+        self.forget(now);
+        let bytes: u64 = self.sent.iter().map(|(_, bytes)| *bytes as u64).sum();
+        let bps = bytes * 8 * 1000 / LOAD_WINDOW.as_millis() as u64;
+        if loss >= LOSS && bytes >= LOSS_BYTES {
+            return Some(FLOOR_BPS);
+        }
+        (bps >= (self.believed / 2).min(LOAD_BPS) as u64).then(|| (self.believed / 2).max(FLOOR_BPS))
+    }
+
+    /// `loss` is the share of the last second's packets that got lost.
+    pub fn judge(&mut self, now: Instant, estimate_bps: u64, loss: f32) -> Verdict {
+        // Under the encoder's floor (below about 3 Mbit/s is outside support) an estimate cannot
+        // describe what is sent; the floor is also the slowest pacing that carries the stream.
+        let estimate = estimate_bps.min(u32::MAX as u64) as u32;
+        let much_lower = (estimate as f64) < self.believed as f64 * (1.0 - MIN_STEP);
+        let lowest = self.lowest(now, loss);
+        let mut explore = false;
+        if let Some(lowest) = lowest {
+            self.dropped |= much_lower;
+            self.believed = estimate.max(lowest);
+        } else {
+            self.believed = self.believed.max(estimate);
+            explore = std::mem::take(&mut self.dropped);
+        }
+        // Whatever the estimator holds besides, it paces: it has to start over at what is believed.
+        let restart = explore || much_lower && estimate < self.believed;
+        if explore {
+            self.quiet_until = None;
+        } else if restart {
+            self.quiet_until = Some(now + PROBE_PAUSE);
+        }
+        let quiet = self.quiet_until.is_some_and(|until| now < until);
+        Verdict { bps: self.believed, desired: if quiet { 0 } else { self.desired() }, restart }
+    }
 }
 
 pub struct BitrateController {
@@ -69,14 +185,115 @@ mod tests {
         assert_eq!(BitrateController::new(1_000_000).current(), FLOOR_BPS, "a ceiling under the floor is raised to it");
     }
 
+    const MBPS: u32 = 1_000_000;
+
+    /// A path believed to carry 40 Mbit/s under a stream with a 20 Mbit/s ceiling.
+    fn wide_path(now: Instant) -> PathRate {
+        let mut path = PathRate::new(20 * MBPS, 20 * MBPS);
+        assert_eq!(path.judge(now, 40_000_000, 0.0).bps, 40 * MBPS, "a higher estimate is always taken");
+        path
+    }
+
+    /// Half a second of a stream of `bps`, 60 frames a second, ending at the returned time.
+    fn stream(path: &mut PathRate, from: Instant, bps: u32) -> Instant {
+        let mut at = from;
+        for _ in 0..31 {
+            path.sent(at, (bps / 60 / 8) as usize);
+            at += Duration::from_micros(16_667);
+        }
+        at
+    }
+
     #[test]
-    fn an_estimate_below_what_the_encoder_can_send_restarts_the_estimator_at_the_floor() {
-        assert_eq!(estimator_restart(66_000), Some(FLOOR_BPS), "an idle screen's 0.85 x acked bitrate");
-        assert_eq!(estimator_restart(10_000), Some(FLOOR_BPS));
-        assert_eq!(estimator_restart(0), Some(FLOOR_BPS));
-        assert_eq!(estimator_restart(FLOOR_BPS as u64 - 1), Some(FLOOR_BPS));
-        assert_eq!(estimator_restart(FLOOR_BPS as u64), None, "the floor itself is a usable estimate");
-        assert_eq!(estimator_restart(4_500_000), None);
+    fn a_collapse_on_a_still_screen_restarts_the_estimator_where_it_was_and_the_encoder_keeps_its_rate() {
+        let t = Instant::now();
+        let mut path = wide_path(t);
+        for i in 0..5 {
+            path.sent(t + Duration::from_millis(i * 100), 1_000); // the still screen's repeats
+        }
+        let verdict = path.judge(t + Duration::from_millis(500), 90_000, 0.0);
+        assert_eq!(verdict, Verdict { bps: 40 * MBPS, desired: 0, restart: true }, "and no probes for a while");
+        let later = path.judge(t + Duration::from_millis(500) + PROBE_PAUSE, 40_000_000, 0.0);
+        assert_eq!(later, Verdict { bps: 40 * MBPS, desired: 40 * MBPS, restart: false }, "probing goes on after it");
+    }
+
+    #[test]
+    fn one_large_frame_is_not_a_load() {
+        let t = Instant::now();
+        let mut path = wide_path(t);
+        path.sent(t, 440_000); // a window that opens
+        assert_eq!(path.judge(t + Duration::from_millis(200), 9_000_000, 0.0).bps, 40 * MBPS);
+    }
+
+    #[test]
+    fn a_drop_under_load_is_believed_and_explored_once_the_screen_is_still() {
+        let t = Instant::now();
+        let mut path = wide_path(t);
+        let t = stream(&mut path, t, 12 * MBPS);
+        let slow = path.judge(t, 25_000_000, 0.0);
+        assert_eq!(slow, Verdict { bps: 25 * MBPS, desired: 25 * MBPS, restart: false });
+        let still = path.judge(t + Duration::from_secs(1), 25_000_000, 0.0);
+        assert_eq!(still, Verdict { restart: true, ..slow }, "a new estimator probes at once");
+        assert!(!path.judge(t + Duration::from_secs(2), 25_000_000, 0.0).restart, "once");
+    }
+
+    #[test]
+    fn a_pause_of_the_path_in_the_middle_of_a_scroll_halves_the_rate_at_most() {
+        let t = Instant::now();
+        let mut path = wide_path(t);
+        let t = stream(&mut path, t, 12 * MBPS);
+        let paused = path.judge(t, 300_000, 0.0);
+        assert_eq!(paused, Verdict { bps: 20 * MBPS, desired: 0, restart: true });
+        assert_eq!(path.judge(t, 20_000_000, 0.0).bps, 20 * MBPS, "the restarted estimator goes on from there");
+        assert_eq!(path.judge(t, 300_000, 0.0).bps, 10 * MBPS, "a slower path says so again");
+    }
+
+    #[test]
+    fn heavy_loss_is_believed_without_a_load() {
+        let t = Instant::now();
+        let mut path = wide_path(t);
+        path.sent(t, 440_000);
+        assert_eq!(path.judge(t + Duration::from_millis(200), 9_000_000, 0.2).bps, 9 * MBPS);
+        // One packet of a still screen's ten a second is not heavy loss.
+        let mut path = wide_path(t);
+        path.sent(t, 1_000);
+        assert_eq!(path.judge(t + Duration::from_millis(200), 90_000, 0.1).bps, 40 * MBPS);
+    }
+
+    #[test]
+    fn a_small_dip_on_a_still_screen_is_passed_over() {
+        let t = Instant::now();
+        let mut path = wide_path(t);
+        let verdict = path.judge(t, 37_000_000, 0.0);
+        assert_eq!(verdict, Verdict { bps: 40 * MBPS, desired: 40 * MBPS, restart: false });
+    }
+
+    #[test]
+    fn under_the_floor_the_estimator_restarts_at_the_floor() {
+        let t = Instant::now();
+        let mut path = wide_path(t);
+        let t = stream(&mut path, t, 12 * MBPS);
+        assert_eq!(path.judge(t, 300_000, 0.2), Verdict { bps: FLOOR_BPS, desired: 0, restart: true });
+    }
+
+    #[test]
+    fn probes_stop_at_the_headroom_over_the_stream() {
+        let mut path = PathRate::new(20 * MBPS, 20 * MBPS);
+        assert_eq!(path.desired(), 20 * MBPS);
+        path.judge(Instant::now(), 300_000_000, 0.0);
+        assert_eq!(path.desired(), 40 * MBPS, "str0m probes up to twice this: 4 x the stream's ceiling");
+    }
+
+    #[test]
+    fn frames_queue_behind_each_other_at_the_pacing_rate() {
+        let t = Instant::now();
+        let mut path = PathRate::new(20 * MBPS, 20 * MBPS);
+        let first = path.sent(t, 275_000); // 2.2 Mbit at 22 Mbit/s
+        assert_eq!((first - t).as_millis(), 100);
+        let second = path.sent(t + Duration::from_millis(50), 27_500);
+        assert_eq!((second - t).as_millis(), 110);
+        let later = path.sent(t + Duration::from_secs(1), 27_500);
+        assert_eq!((later - t).as_millis(), 1010, "an empty pacer starts at once");
     }
 
     #[test]

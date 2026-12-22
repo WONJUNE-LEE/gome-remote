@@ -347,17 +347,36 @@ const move = (h, x, y) =>
 // The element is 1000 x 1000 and the picture 16:9, so it spans y 218.75 .. 781.25.
 const MIDDLE = { clientX: 500, clientY: 500 };
 
-test("moves are coalesced to one per frame, carry picture coordinates, and the newest wins", async () => {
+test("the first move of a frame goes at once, the newest of the others with the next frame", async () => {
   const h = await agentHarness();
   await h.connect();
   for (const x of [100, 200, 300, 400, 500]) move(h, x, 500);
-  assert.equal(h.messages().length, 0, "nothing is sent before the frame");
+  const first = { type: "pointer", x: 0.1, y: 0.5 };
+  assert.deepEqual(h.messages(), [first], "sent without waiting for the frame");
   h.flushFrame();
-  const sent = h.messages().filter((m) => m.type === "pointer");
-  assert.deepEqual(sent, [{ type: "pointer", x: 0.5, y: 0.5 }]);
+  const newest = { type: "pointer", x: 0.5, y: 0.5 };
+  assert.deepEqual(h.messages(), [first, newest]);
+  h.flushFrame();
+  assert.equal(h.messages().length, 2, "a frame without a move sends nothing");
   move(h, 0, 500);
-  h.flushFrame();
   assert.deepEqual(h.messages().at(-1), { type: "pointer", x: 0, y: 0.5 });
+});
+
+test("where the browser has raw pointer updates they are used, and a finger is not a mouse", async () => {
+  const h = await agentHarness({ rawUpdates: true });
+  await h.connect();
+  move(h, 100, 500);
+  assert.deepEqual(h.messages(), [], "the late event is not listened to");
+  const raw = (pointerType) =>
+    h.surface.fire("pointerrawupdate", {
+      clientX: 300,
+      clientY: 500,
+      pointerType,
+    });
+  raw("touch");
+  assert.deepEqual(h.messages(), []);
+  raw("mouse");
+  assert.deepEqual(h.messages(), [{ type: "pointer", x: 0.3, y: 0.5 }]);
 });
 
 test("a press first sends the latest position, then the button, in that order", async () => {
