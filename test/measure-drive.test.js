@@ -271,27 +271,30 @@ test("of several drivers starting together exactly one gets the lock", async () 
     try {
       acquireLock(${JSON.stringify(path)});
       console.log("won");
-      await new Promise((resolve) => setTimeout(resolve, 600));
+      // Held until every driver had its try, however slowly they start.
+      await new Promise((resolve) => process.stdin.on("end", resolve).resume());
     } catch (error) {
       console.log("lost " + /pid \\d+/.test(error.message));
     }
   `;
+  const drivers = Array.from({ length: 6 }, () =>
+    spawn(process.execPath, ["--input-type=module", "-e", code]),
+  );
   const outputs = await Promise.all(
-    Array.from(
-      { length: 6 },
-      () =>
+    drivers.map(
+      (driver) =>
         new Promise((resolve) => {
-          const child = spawn(process.execPath, [
-            "--input-type=module",
-            "-e",
-            code,
-          ]);
           let out = "";
-          child.stdout.on("data", (d) => (out += d));
-          child.on("close", () => resolve(out.trim()));
+          driver.stdin.on("error", () => {}); // a driver that lost is gone already
+          driver.stdout.on("data", (d) => {
+            out += d;
+            if (out.includes("\n")) resolve(out.trim());
+          });
+          driver.on("close", () => resolve(out.trim()));
         }),
     ),
   );
+  for (const driver of drivers) driver.stdin.end();
   assert.equal(outputs.filter((o) => o === "won").length, 1, outputs.join(","));
   assert.equal(
     outputs.filter((o) => o === "lost true").length,
