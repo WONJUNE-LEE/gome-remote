@@ -80,7 +80,7 @@ npm run build     # vite build
   automated test.
 - **UI (D6)**, `test/browser-api.test.js`, `test/tiles.test.js`,
   `test/viewer-flow.test.js`, `test/viewer-invariants.test.js`,
-  `test/resolution.test.js` (자동 해상도, 구 앱 호환): same-origin requests
+  `test/resolution.test.js` (자동 해상도): same-origin requests
   without token or credentials; error classification; the bridge version gate; browser
   fullscreen serialization; device list states and labels; which screen each
   failure shows and that a connection starts only from a click (연결, 다시 연결, the
@@ -124,7 +124,7 @@ npm run build     # vite build
   main.ts connects an agent tile without touching Guacamole, keeps the ended card and the
   single reconnect rule, shows each refusal in its own words, and sends the window size; a
   permission-less tile is not openable, a "suspect" one is, and a locked one follows the
-  P1 switch (set to openable, see Agent P1); bridge 3 accepts the protocol "agent" and an older app is told "rdp"; the
+  P1 switch (set to openable, see Agent P1); the
   `#measure` panel exists only when asked for and measures a video and a Guacamole canvas
   with the same loop; the measuring driver's options and thresholds, and its guards: one
   driver per machine (a lock file holding the driver's pid, created atomically; a stale one
@@ -243,77 +243,21 @@ and the agent was opened from its tile.
 Outcome: the first branch of P1 ("(a)(b) pass: unlock through the agent"): the device still
 says 잠김 but opens. The Mac (VNC) tile stays as the fallback.
 
-## Desktop auto-update: signing check, recorded 2026-10-16
+## Desktop releases and updates
 
-Run on an arm64 Mac (macOS 27.0.1): a throwaway certificate made by
-`scripts/make-mac-signing-cert.sh` was imported into a temporary keychain exactly as
-`release.yml` does, and a test bundle was signed with
-`codesign --force --deep --sign "Gome Remote Desktop Signing" --keychain <temporary keychain>`.
+Results for the Electron app (0.1 to 0.5.1: Squirrel.Mac, NSIS and blockmaps) are in git
+history before this change; they say nothing about the Rust app.
 
-- Signing exited 0; `codesign --verify --deep --strict` reported the bundle valid on disk and
-  satisfying its Designated Requirement.
-- `security find-identity -p codesigning` without `-v` lists the identity as
-  `CSSMERR_TP_NOT_TRUSTED`; with `-v` it reports 0 valid identities. Signing by name works
-  regardless.
-- The designated requirement is `identifier "net.gome.remote" and certificate leaf =
-H"<sha1 of the certificate>"`, so a later build signed with the same certificate meets the
-  requirement of the installed one (the hash is not recorded here; the certificate was thrown
-  away).
-
-This covers the keychain import and `codesign` calls only; it was not a release build and
-not an update.
-
-2026-10-16, the first v0.3.0 release run failed on the GitHub macOS runner in the `afterSign`
-hook with "Gome Remote Desktop Signing: no identity found" (the temporary keychain was passed
-only through `--keychain`). A probe on the runner (macOS 26.6.2) showed that signing, by name
-and by SHA-1 hash, works once the keychain is in the user keychain search list, without any
-trust settings, and `codesign --verify --deep --strict` passes. `release.yml` now adds the
-keychain to the search list after importing it.
-
-`agent/mac/install.sh` signs with `--keychain` alone in the same way. That worked on the owner's
-Mac (macOS 27) but is unverified on macOS 26.x, where the CI runner needed the keychain in the
-search list.
-
-## Pending: the desktop auto-update's real-device checks (partly run)
-
-Each entry is filled in with its date and evidence when it is run. Do not edit an entry to
-say "pass" without that evidence.
-
-- Real macOS signing in CI and `release.yml` end to end. Passed 2026-10-16: the `v0.3.0` tag
-  run (commit 8b3d012, run 38856367017) and the `v0.3.1` tag run (commit 017eafb, run
-  38857231540) succeeded on the three runners (the first `v0.3.0` run, on 4f2dce1, had failed
-  in the signing hook, see above). Each created one draft, the macOS job signed the real
-  Electron bundle and its zipped-app `Authority=` check passed, and the completeness check
-  published the release as latest (`v0.3.0` at 05:34:59Z, `v0.3.1` at 05:45:25Z, neither a
-  draft). The `v0.3.1` release carries `latest.yml`, `latest-mac.yml`, `latest-linux.yml`,
-  the Windows `.exe` and `.exe.blockmap`, the Mac `.dmg`, `.dmg.blockmap` and `-mac.zip`, and
-  the Linux `.AppImage`. One defect: the Mac zip's blockmap was attached as
-  `Gome.Remote-0.3.1-arm64-mac.zip.blockmap` (GitHub turned the space of the product name
-  into a dot) while the zip is `Gome-Remote-0.3.1-arm64-mac.zip`. electron-updater fetches
-  `<zip url>.blockmap`, so Mac differential downloads fell back to full downloads through
-  0.3.1. From 0.3.2 the Mac artifact names are set in `package.json` and the publish step
-  refuses a release in which an `.exe` or `.zip` lacks its exact `<name>.blockmap`. Checked on
-  the `v0.3.2` release (run 39030284211, commit 3bcd9f1, published 2026-10-17 11:53:41Z): the
-  assets are `Gome-Remote-0.3.2-arm64-mac.zip` with `Gome-Remote-0.3.2-arm64-mac.zip.blockmap`
-  (served with HTTP 200), `Gome-Remote-0.3.2-arm64.dmg` (the same name pattern as before) with
-  its blockmap, the Windows `.exe` with its blockmap, the `.AppImage` and the three
-  `latest*.yml`, and `latest-mac.yml` points at that zip.
-- Squirrel.Mac update with the self-signed certificate, 0.3.0 to 0.3.1. Passed 2026-10-16 on
-  an arm64 Mac (macOS 27.0.1): 0.3.0 was installed from the release zip (its sha512 matched
-  `latest-mac.yml`); on launch it downloaded 0.3.1 in about 50 s and Squirrel.Mac accepted it
-  (`nativeUpdater` reported `update-downloaded`); on quit ShipIt reported "Installation
-  completed successfully"; the installed 0.3.1 was signed by the same certificate; the relaunch
-  reported no newer version. Not run, still pending: the install through
-  **원격 → 다시 시작해서 업데이트** (only the install on quit was seen), and that a build signed
-  by another certificate is refused.
-- Mac differential download: pending. It was broken through 0.3.1 by the blockmap name above.
-  The updater needs the blockmap of the old version as well as the new one, so the first
-  differential update is 0.3.2 to 0.3.3; check then that the download is a partial one.
-- Windows NSIS update with the unsigned installer. Passed 2026-10-17 on the owner's report: asked
-  to open the Windows app, installed by hand from an earlier release (0.3.0 or 0.3.1), and see
-  whether it moved to 0.3.2 after the `v0.3.2` release was published, the owner answered that it
-  had updated. The report names no version and does not say the in-app updater did it rather
-  than a reinstall; the app's version display and update log were not read.
+- Signing with the self-signed certificate: on the GitHub macOS runner `codesign` finds the
+  identity only once the temporary keychain is in the user's keychain search list
+  (2026-10-16); `release.yml` adds it. `agent/mac/install.sh` signs with `--keychain` alone,
+  which works on macOS 27 and is unverified on macOS 26.x.
+- Releases 0.6.0 and 0.6.1, 2026-12-22: built, signed and published by `release.yml`;
+  `latest.json` names the new version and both 0.6.1 update signatures verify against the
+  app's public key. Installed by hand on a Windows PC (0.6.0) and a Mac (0.6.1), owner's
+  report: both connect.
+- Not yet seen: an update of the Rust app. On Windows and on the Mac, a downloaded update is
+  installed when the app is quit, and 다시 시작해서 업데이트 installs it and brings the app back.
 
 ## Pending: the Mac agent's device checks (not yet run)
 
@@ -477,9 +421,8 @@ NOT YET RUN (the owner chose to release first):
 - Windows Clipboard History exclusion mark.
 - Mac client check 4b.
 - The over-64 KiB notice (item 7).
-- Old-app combinations (item 8).
 
-Spec §6 device list, verbatim:
+Spec §6 device list (item 8, old apps, was dropped with the Electron app):
 
 1. Windows: Ctrl+C in Notepad, switch to the app, immediately Cmd+V (full screen) in TextEdit
    pastes the new text (not the previous one). Not yet run.
@@ -501,8 +444,6 @@ Spec §6 device list, verbatim:
 6. VNC and Ubuntu RDP: both directions, Korean text, multi-line text with no ping-pong.
    Not yet run.
 7. Over 64 KiB: notice shown, nothing pasted silently. Not yet run.
-8. Old app against the new gateway/agent and new app against the old agent: sessions work.
-   Not yet run.
 
 Rehearsal checks added by the implementation (all not yet run):
 
@@ -530,8 +471,6 @@ Rehearsal checks added by the implementation (all not yet run):
   still down types plain characters, not shortcuts. Not yet run.
 - Escape tap under the lock. A short Escape press stays a remote key (the lock stays); only
   holding it for about 1.5 seconds releases it. Not yet run.
-- Old app (0.3.2) against the new gateway and the new agent: the session works and no
-  clipboard control appears. Not yet run.
 
 Known limits stated to the user in README: a Mac copy in the last few hundred milliseconds
 before focus loss may not arrive; a browser refusing the clipboard permission is silent.
@@ -592,10 +531,8 @@ gateway already updated:
   바꾸기** and then **다른 Tailscale 계정으로 로그인**; after a login with an allowed account the
   gateway opens. The same from the address page after a login to another tailnet.
 - Sleep and wake, and a change of network: the page recovers.
-- Quit the app: no `gome-remote-tsnet` process is left. Updating to a later version works.
+- Quit the app: no `gome-remote-tsnet` process is left.
 - Windows: no console window appears, and a loopback ICE connection to the Mac (agent) works
   (so far measured on Linux only). Record whether a firewall prompt appears.
-- Updates (0.6.0 onwards): 다시 시작해서 업데이트 installs and brings the app back on Windows
-  and on the Mac; a downloaded update is installed when the app is quit.
 - Mac: the Local Network prompt appears with its text, and the signed app passes
   `codesign --verify --deep --strict` with the helper in `Contents/MacOS`.

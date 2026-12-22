@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { loadTs } from "./helpers/load-ts.js";
 import { viewer } from "./helpers/viewer-harness.js";
 
-// The list of last pictures, the switcher and the parts of the page that only the Rust app
-// (bridge version 7) uses.
+// The list of last pictures, the switcher and the parts of the page that only the desktop
+// app uses.
 const tiles = await loadTs("tiles.ts");
 const plain = (value) => JSON.parse(JSON.stringify(value));
 const none = { issue: "none", display: "ok", lastCaptureAt: null };
@@ -207,9 +207,9 @@ test("the last picture stands behind the card while connecting and goes with it"
   assert.equal(v.el("overlay").hidden, true);
 });
 
-// ---- bridge version 7 ----
+// ---- in the desktop app ----
 
-const rustApp = (over = {}) => {
+const windowsApp = (over = {}) => {
   const calls = { window: [], capture: [] };
   let captured;
   return {
@@ -217,7 +217,6 @@ const rustApp = (over = {}) => {
     key: (event) => captured(event),
     options: {
       appMode: true,
-      bridgeVersion: 7,
       clientPlatform: "Win32",
       bridge: {
         titleBar: "buttons",
@@ -249,7 +248,7 @@ const down = (over) => ({
 });
 
 test("the page is the window's title bar: its buttons, dragging and the double click", async () => {
-  const app = rustApp();
+  const app = windowsApp();
   const v = await viewer({ ...app.options, targets: [server] });
   assert.equal(v.el("caption").hidden, false);
   v.el("window-minimize").click();
@@ -268,7 +267,7 @@ test("the page is the window's title bar: its buttons, dragging and the double c
     "toggle-maximize",
   ]);
   const inset = await viewer({
-    ...rustApp({ titleBar: "inset", keyCaptureSupported: false }).options,
+    ...windowsApp({ titleBar: "inset", keyCaptureSupported: false }).options,
     targets: [server],
   });
   assert.equal(inset.el("caption").hidden, true, "the Mac has its own buttons");
@@ -276,7 +275,7 @@ test("the page is the window's title bar: its buttons, dragging and the double c
 });
 
 test("the system's keys are captured while a session is connected and focused, and reach the remote like any key", async () => {
-  const app = rustApp();
+  const app = windowsApp();
   const v = await viewer({ ...app.options, targets: [server] });
   v.tiles()[0].click();
   await v.settle();
@@ -299,7 +298,7 @@ test("the system's keys are captured while a session is connected and focused, a
 });
 
 test("holding Escape gives the keys back until a click; a tap stays a remote key", async () => {
-  const app = rustApp();
+  const app = windowsApp();
   const v = await viewer({ ...app.options, targets: [server] });
   v.tiles()[0].click();
   await v.settle();

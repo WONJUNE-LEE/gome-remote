@@ -37,7 +37,7 @@ const SHIFT = 0xffe1;
 const INSERT = 0xff63;
 const V = 0x76;
 
-// A connected session on the first target; the page is in the app (bridge 4) by default.
+// A connected session on the first target; the page is in the app by default.
 async function session(target, options = {}) {
   const v = await viewer({ appMode: true, targets: [target], ...options });
   v.tiles()[0].click();

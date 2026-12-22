@@ -43,10 +43,8 @@ interface ViewerState {
   protocol: "rdp" | "vnc" | "agent" | null;
   resolution: string;
 }
-// Functions the desktop app contributes to the page it shows. The page needs version 6 (the
-// last Electron app, which a Mac may still run); later versions only add members. Version 7
-// is the Rust app: the page draws the title bar (titleBar, windowControl,
-// onMaximizedChange) and gets the system's keys (keyCapture, onCapturedKey).
+// Functions the desktop app contributes to the page it shows. The page needs version 7 (the
+// Rust app); later versions only add members.
 type WindowControl = "minimize" | "toggle-maximize" | "close" | "drag";
 type CapturedKey = { type: "keydown" | "keyup" } & KeyboardEventInit;
 type ClipboardRead =
@@ -78,17 +76,17 @@ interface DesktopBridge extends NativeBridge {
   // A loopback UDP port that leads to a tailnet address, or null when the gateway is not
   // reached through the app's own node.
   mediaRelay(address: string, port: number): Promise<number | null>;
-  // Version 7. "buttons": the window has none, the page draws them (Windows). "inset": the
+  // "buttons": the window has none, the page draws them (Windows). "inset": the
   // system's buttons sit over the left end of the page's bar (Mac).
-  titleBar?: "buttons" | "inset";
-  windowControl?(action: WindowControl): Promise<void>;
+  titleBar: "buttons" | "inset";
+  windowControl(action: WindowControl): Promise<void>;
   // Also called once with the current state.
-  onMaximizedChange?(callback: (maximized: boolean) => void): () => void;
+  onMaximizedChange(callback: (maximized: boolean) => void): () => void;
   // True only on Windows. While capture is on and the window is in front, the system's keys
   // arrive through onCapturedKey as the values of a KeyboardEvent.
-  keyCaptureSupported?: boolean;
-  keyCapture?(on: boolean): Promise<boolean>;
-  onCapturedKey?(callback: (event: CapturedKey) => void): () => void;
+  keyCaptureSupported: boolean;
+  keyCapture(on: boolean): Promise<boolean>;
+  onCapturedKey(callback: (event: CapturedKey) => void): () => void;
 }
 // `supported`: the app has an updater (packaged); `ready`: the downloaded version waiting
 // for a restart, or "".

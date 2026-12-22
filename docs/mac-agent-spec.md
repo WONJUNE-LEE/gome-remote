@@ -71,8 +71,8 @@
   잠들면 캡처가 "no displays"로 실패한다.
 - 게이트웨이 페이지는 Tailscale Serve의 https 출처에서 오고 CSP `connect-src 'self'`다.
   페이지가 Mac의 http 주소를 직접 부를 수 없다(혼합 콘텐츠·CSP). WebRTC 미디어(UDP)는 CSP
-  대상이 아니다. Electron 앱은 모든 권한 요청을 거부하지만 수신 전용 WebRTC에는 권한이 필요
-  없다. Chrome/Electron은 기본으로 자기 host 후보를 mDNS 이름으로 가린다.
+  대상이 아니다. 수신 전용 WebRTC에는 브라우저 권한이 필요 없다. Chrome과 WebView2는 기본으로
+  자기 host 후보를 mDNS 이름으로 가린다.
 - 게이트웨이의 자격 증명 파서는 `username`·`password` 외의 키와 `password` 없는 항목을 거부하고,
   거부하면 파일 전체가 무효다(시작 거부, 또는 실행 중이면 모든 대상 "설정 필요"). 자격 증명
   파일은 백업하지 않는다(redesign D2).
@@ -352,7 +352,7 @@
 [게이트웨이 서버] gome-remote-gateway (unix socket ← Tailscale Serve https)
         ▲ POST /api/agent-sessions, GET /api/targets (로그인·Origin)│
         │                                                         ▼
-[클라이언트] 게이트웨이 페이지 (Electron 앱 또는 브라우저) ── 영상 표시·입력
+[클라이언트] 게이트웨이 페이지 (데스크톱 앱 또는 브라우저) ── 영상 표시·입력
 ```
 
 ## 6. 오류 처리

@@ -9,14 +9,14 @@ export const platformIcon: Record<Target["platform"], string> = {
   linux: svg(
     '<rect x="4" y="3.5" width="16" height="7" rx="2"/><rect x="4" y="13.5" width="16" height="7" rx="2"/><path d="M8 7h.01M8 17h.01"/>',
     26,
-    1.5,
+    1.1,
   ),
   mac: svg(
     '<rect x="5" y="5" width="14" height="10" rx="2"/><path d="M3 19h18"/>',
     26,
-    1.5,
+    1.1,
   ),
-  windows: svg(screenBody, 26, 1.5),
+  windows: svg(screenBody, 26, 1.1),
 };
 export const appMark = `<span class="app-mark">${svg(screenBody, 12, 2.4)}</span>`;
 export const settingsIcon = svg(

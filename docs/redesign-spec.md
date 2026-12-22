@@ -197,13 +197,12 @@ GDM 로그인 화면에서 `gome`으로 들어간다. 앱은 계정을 만들거
   주소는 평문 설정 파일에 둔다(비밀 아님).
 - 주소가 정해지면 앱 창은 `https://<게이트웨이>/`를 그대로 연다. 목록·접속·뷰어 UI는
   브라우저 접속과 **같은 코드**다.
-- 앱 고유 기능(OS 메뉴바의 "원격" 메뉴, F11/전체 화면, 뷰어 상태 동기화)만 preload
-  bridge로 노출한다. bridge는 창의 현재 origin이 설정된 게이트웨이 origin과 정확히 같을
+- 앱 고유 기능(OS 메뉴바의 "원격" 메뉴, 창 조작과 전체 화면, 클립보드, 키 가로채기,
+  미디어 중계, 업데이트)만 bridge(`desktop/src/bridge.js`)로 노출한다. bridge는 창의 현재 origin이 설정된 게이트웨이 origin과 정확히 같을
   때만 동작한다. 다른 origin으로의 이동·새 창은 막는다(외부 링크는 OS 브라우저).
-  `contextIsolation` on, `nodeIntegration` off, `sandbox` on.
-- bridge 계약은 버전 번호를 가지며 **추가만 한다**(기존 함수의 의미를 바꾸거나 지우지
-  않는다). UI는 bridge가 없거나 필요한 버전보다 낮으면 브라우저 모드(위쪽 별도 조작 줄)로
-  동작한다. 앱은 서명·자동 업데이트가 없으므로, 오래된 앱도 새 UI를 쓸 수 있어야 한다.
+- bridge 계약은 버전 번호를 가진다. UI는 bridge가 없거나 필요한 버전보다 낮으면 브라우저
+  모드로 동작한다. 앱은 스스로 업데이트되므로, 모든 기기가 새 앱으로 옮긴 뒤에는 옛 버전
+  지원을 지운다(지금 필요한 버전 7, Rust 앱).
 - 제거: vault(`desktop/vault.cjs`), 토큰·자격 증명 IPC(`settings/configure/targets/
   connect/forget`), `app://` 프로토콜 UI 로딩, Linux `basic_text` 거부 로직.
 - 옛 vault 파일: 새 앱은 첫 실행 때 이전 버전의 `vault.enc`(옛 토큰·자격 증명)를 지운다.
