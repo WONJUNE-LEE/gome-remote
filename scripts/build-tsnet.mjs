@@ -1,19 +1,33 @@
-// Builds the app's Tailscale helper (tsnet/) for this machine into tsnet/bin, together with
-// the licence texts of the Go code in it. electron-builder copies both into the app's
-// resources. Needs Go on PATH, or its path in the environment variable GO.
+// Builds the app's Tailscale helper (tsnet/) into desktop/binaries, together with the
+// licence texts of the Go code in it. Tauri puts both into the app. Needs Go on PATH, or its
+// path in the environment variable GO. The argument is the Rust target triple to build for;
+// without one it is this machine's.
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const source = fileURLToPath(new URL("../tsnet/", import.meta.url));
-const output = join(source, "bin");
-const program =
-  process.platform === "win32" ? "gome-remote-tsnet.exe" : "gome-remote-tsnet";
+const output = fileURLToPath(new URL("../desktop/binaries/", import.meta.url));
+const targets = {
+  "x86_64-pc-windows-msvc": ["windows", "amd64"],
+  "aarch64-apple-darwin": ["darwin", "arm64"],
+  "x86_64-unknown-linux-gnu": ["linux", "amd64"],
+};
+const triple =
+  process.argv[2] ||
+  {
+    win32: "x86_64-pc-windows-msvc",
+    darwin: "aarch64-apple-darwin",
+    linux: "x86_64-unknown-linux-gnu",
+  }[process.platform];
+if (!targets[triple]) throw new Error(`build-tsnet: unknown target ${triple}`);
+const [GOOS, GOARCH] = targets[triple];
+const program = `gome-remote-tsnet-${triple}${GOOS === "windows" ? ".exe" : ""}`;
 const go = (args) =>
   execFileSync(process.env.GO || "go", args, {
     cwd: source,
-    env: { ...process.env, CGO_ENABLED: "0" },
+    env: { ...process.env, CGO_ENABLED: "0", GOOS, GOARCH },
     encoding: "utf8",
     stdio: ["ignore", "pipe", "inherit"],
     maxBuffer: 64 * 1024 * 1024,
