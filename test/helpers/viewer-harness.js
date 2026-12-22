@@ -73,12 +73,16 @@ class FakeElement {
   setAttribute(name, value) {
     this.attributes[name] = String(value);
   }
-  addEventListener(type, listener) {
-    (this.listeners[type] ??= []).push(listener);
+  addEventListener(type, listener, options) {
+    const capture = options === true || !!options?.capture;
+    (this.listeners[type] ??= []).push({ listener, capture });
   }
+  // As in a browser: at the target too, the capture listeners go first.
   dispatchEvent(event) {
+    const all = this.listeners[event.type] ?? [];
+    for (const { listener } of all.filter((l) => l.capture)) listener(event);
     this[`on${event.type}`]?.(event);
-    for (const listener of this.listeners[event.type] ?? []) listener(event);
+    for (const { listener } of all.filter((l) => !l.capture)) listener(event);
   }
   click() {
     this.onclick?.({ stopPropagation() {} });
@@ -431,25 +435,27 @@ export async function viewer({
         mice.push(this);
       }
     },
-    // Like the real one, it listens for keydown on the element it is given, so the order
-    // of listeners on that element is what the test sees. `modifiers` is its own state.
+    // Like the real one, it listens on the element it is given in the capture phase, so the
+    // order of listeners on that element is what the test sees. `modifiers` is its own state.
     Keyboard: class {
       constructor(element) {
         this.element = element;
         this.modifiers = {};
         this.pressed = new Set();
         keyboards.push(this);
-        element.addEventListener("keydown", (event) => {
+        const down = (event) => {
           if (event.keysym === undefined) return;
           this.pressed.add(event.keysym);
           if (this.onkeydown?.(event.keysym) === false)
             event.preventDefault?.();
-        });
-        element.addEventListener("keyup", (event) => {
+        };
+        const up = (event) => {
           if (event.keysym === undefined) return;
           this.pressed.delete(event.keysym);
           this.onkeyup?.(event.keysym);
-        });
+        };
+        element.addEventListener("keydown", down, true);
+        element.addEventListener("keyup", up, true);
       }
       reset() {
         for (const keysym of [...this.pressed]) {

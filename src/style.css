@@ -669,6 +669,7 @@ svg {
   position: absolute;
   z-index: 5;
   width: min(380px, calc(100% - 48px));
+  outline: none;
   display: flex;
   flex-direction: column;
   gap: 14px;

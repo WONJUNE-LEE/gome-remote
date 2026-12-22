@@ -265,12 +265,6 @@ const refusals = {
     "Mac에서 화면 기록·손쉬운 사용 권한이 필요합니다",
     "Mac (VNC)로 들어가 허용할 수 있습니다",
   ],
-  locked: [
-    409,
-    { code: "locked", error: "x" },
-    "Mac이 잠겨 있습니다",
-    "Mac (VNC)로 잠금을 해제하세요",
-  ],
   setup: [
     409,
     { code: "setup", error: "x" },
@@ -340,10 +334,10 @@ test("the ended card goes back to its usual words after an agent refusal", async
   const v = await opened({
     fetchHandler: (path, init, ok) =>
       path === "/api/agent-sessions" && refuse
-        ? response(409, { code: "locked", error: "x" })
+        ? response(409, { code: "permission", error: "x" })
         : ok(path, init),
   });
-  assert.equal(v.el("overlay-title").textContent, "Mac이 잠겨 있습니다");
+  assert.equal(v.el("overlay-title").textContent, refusals.permission[2]);
   refuse = false;
   v.el("overlay-reconnect").click();
   await v.settle();
@@ -470,6 +464,32 @@ test("the text dialog types through the agent and never uses the clipboard path"
   assert.equal(v.el("text-dialog").open, false);
   v.el("text-form").onsubmit({ preventDefault() {} });
   assert.equal(v.agents[0].texts.length, 1, "an empty text sends nothing");
+});
+
+test("a session that ends hands the keyboard to the card, and keeps a text still being written", async () => {
+  const v = await opened();
+  v.agents[0].deps.onFirstFrame();
+  const before = v.el("overlay").focusCount ?? 0;
+  v.action("text-input");
+  v.el("remote-text").value = "긴 글";
+  v.agents[0].deps.onEnded("disconnected");
+  assert.equal(v.el("overlay").focusCount, before + 1);
+  assert.equal(v.el("overlay-reconnect").focusCount, undefined, "no button");
+  assert.equal(v.el("text-error").hidden, true);
+  v.el("text-form").onsubmit({ preventDefault() {} });
+  assert.deepEqual(v.agents[0].texts, []);
+  assert.equal(v.el("text-dialog").open, true);
+  assert.equal(v.el("text-error").hidden, false);
+  assert.equal(v.el("remote-text").value, "긴 글");
+  v.el("text-dialog").close();
+  v.el("overlay-reconnect").click();
+  await v.settle();
+  v.agents[1].deps.onFirstFrame();
+  v.action("text-input");
+  assert.equal(v.el("text-error").hidden, true, "the old error is gone");
+  v.el("text-form").onsubmit({ preventDefault() {} });
+  assert.deepEqual(v.agents[1].texts, ["긴 글"]);
+  assert.equal(v.el("text-dialog").open, false);
 });
 
 test("the measurement panel is added to the page only when the address asks for it", async () => {

@@ -156,8 +156,11 @@ test("options are checked, and the address always ends in #measure", () => {
       .vncMedianMs,
     180,
   );
+  assert.equal(o.vnc, false);
+  assert.equal(readOptions({ ...env, VIA: "vnc" }).vnc, true);
   for (const bad of [
     { MODE: "run" },
+    { VIA: "VNC" },
     { MODE: undefined },
     { GATEWAY_URL: undefined },
     { GATEWAY_URL: "ftp://x.example/" },

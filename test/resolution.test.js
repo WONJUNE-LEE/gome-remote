@@ -204,6 +204,18 @@ test("the window may change while connecting: the size is checked once the remot
   assert.deepEqual(t.sent, [[900, 600]]);
 });
 
+test("a fixed size picked while connecting is sent once the remote is up", () => {
+  const t = control();
+  t.c.begin(autoSize(view(1280, 720)), true);
+  t.c.choose("1920x1080");
+  assert.deepEqual(t.sent, []);
+  t.c.connected();
+  assert.deepEqual(t.sent, [[1920, 1080]]);
+  t.c.begin({ width: 1920, height: 1080 }, true);
+  t.c.connected();
+  assert.equal(t.sent.length, 1, "a session that began with it needs nothing");
+});
+
 test("fixed, then auto, then fixed: each switch sends once and a fixed size ignores the window", () => {
   const t = control();
   t.up();

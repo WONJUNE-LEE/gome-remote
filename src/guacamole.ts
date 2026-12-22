@@ -121,15 +121,19 @@ export function createGuacamoleSession(deps: GuacamoleDeps): GuacamoleSession {
   }
 
   function listenToKeyboard() {
-    // Registered before the Guacamole keyboard's own listener: the paste barrier is open
-    // when that listener sends the V.
-    surface.addEventListener("keydown", (event: KeyboardEvent) => {
-      try {
-        deps.onPasteKey(event);
-      } catch {
-        // the paste decision failing must not lose the key
-      }
-    });
+    // Before the Guacamole keyboard's own listener, so the paste barrier is open when that one
+    // sends the V: registered first, and for the capture phase as it is.
+    surface.addEventListener(
+      "keydown",
+      (event: KeyboardEvent) => {
+        try {
+          deps.onPasteKey(event);
+        } catch {
+          // the paste decision failing must not lose the key
+        }
+      },
+      true,
+    );
     // Chromium on a Mac reports Caps Lock as one keydown when the lock turns on and one
     // keyup when it turns off, and Guacamole drops that keyup, so the page reads both
     // events itself: each is one press of the key.

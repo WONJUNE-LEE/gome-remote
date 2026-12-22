@@ -71,13 +71,15 @@ export function createResolution(effects: ResolutionEffects) {
     sent = size;
     if (canResize) effects.send(size);
   };
-  const settle = () => {
-    timer = undefined;
-    if (!live || choice !== AUTO) return;
-    const size = autoSize(effects.viewport());
+  const sendChoice = () => {
+    const size = sizeFor(choice, effects.viewport());
     if (sent && sent.width === size.width && sent.height === size.height)
       return;
     send(size);
+  };
+  const settle = () => {
+    timer = undefined;
+    if (live && choice === AUTO) sendChoice();
   };
   const schedule = () => {
     cancel();
@@ -104,10 +106,11 @@ export function createResolution(effects: ResolutionEffects) {
       canResize = resizable;
       sent = size;
     },
-    // The remote is up. The window may have changed while connecting.
+    // The remote is up. The window, or the choice, may have changed while connecting.
     connected() {
       live = true;
-      schedule();
+      if (choice === AUTO) schedule();
+      else sendChoice();
     },
     stopped() {
       live = false;

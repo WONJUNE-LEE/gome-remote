@@ -170,7 +170,8 @@ be changed in the app: delete the device and add it again. The last device canno
 deleted. On every app write the gateway keeps the previous `gateway.json` as
 `gateway.json.prev` next to it and logs one line (the action, the target and the login;
 never a password or key). A hand edit of `gateway.json` made while the gateway runs is
-kept by the next app write, but only an app write or a restart makes the gateway use it.
+kept by the next app write. That write, or a restart, makes the gateway use the edited
+list of devices; everything else in the file (`allowedLogins` too) needs a restart.
 The app does not install the Mac agent (see [The Mac agent](#the-mac-agent)).
 
 Run it as a user service and publish it with Tailscale Serve on a port of its own:

@@ -7,9 +7,10 @@
 //   TILE_MATCH='새 방식' bun scripts/measure-drive.mjs measure
 //
 // Modes: `measure` (click-to-picture, N clicks) and `soak` (60 s of dragging and scrolling,
-// reporting the frame gaps). Run it once per tile (Mac agent, then Mac (VNC) with
-// TILE_MATCH='VNC') and compare the medians. On the Mac, the page scripts/measure-target.html
-// must be open full screen in front: the Mac's pointer is moved by the clicks.
+// reporting the frame gaps). Run it for the Mac's agent, then with VIA=vnc for its Screen
+// Sharing (an entry of the same device's menu), and compare the medians. On the Mac, the page
+// scripts/measure-target.html must be open full screen in front: the Mac's pointer is moved by
+// the clicks.
 //
 // Safety: this script injects real input into the Mac it measures, so it never injects any
 // unless the flip page is verifiably in front. Every mode starts with pilot clicks that must
@@ -42,6 +43,8 @@ export function readOptions(env) {
   const mode = env.MODE;
   if (!["measure", "soak"].includes(mode))
     throw new Error("The mode is `measure` or `soak`.");
+  if (![undefined, "agent", "vnc"].includes(env.VIA))
+    throw new Error("VIA is `agent` or `vnc`.");
   if (!env.GATEWAY_URL) throw new Error("GATEWAY_URL is required.");
   const url = new URL(env.GATEWAY_URL);
   if (!["http:", "https:"].includes(url.protocol))
@@ -61,6 +64,7 @@ export function readOptions(env) {
     mode,
     url: `${url.origin}${url.pathname}#measure`,
     tile: new RegExp(env.TILE_MATCH || "mac", "i"),
+    vnc: env.VIA === "vnc",
     n: number("N", 30, 1, 500),
     fx: number("FLIP_X", 0.5, 0, 1),
     fy: number("FLIP_Y", 0.5, 0, 1),
@@ -406,20 +410,16 @@ async function main() {
     const page = await browser.newPage({ viewport: options.viewport });
     page.on("pageerror", (e) => console.log("[pageerror]", e.message));
     await page.goto(options.url);
-    const tile = page
+    const device = page
       .locator(".device")
       .filter({ has: page.locator(".device-name", { hasText: options.tile }) })
-      .first()
-      .locator("button.device-connect");
-    await tile.waitFor({ timeout: 20_000 });
-    await page
-      .waitForFunction(
-        () => !document.querySelector("button.device-connect")?.disabled,
-        null,
-        { timeout: 20_000 },
-      )
-      .catch(() => {});
-    await tile.click();
+      .first();
+    await device.waitFor({ timeout: 20_000 });
+    if (options.vnc) {
+      await device.locator("button.device-manage").click();
+      await device.getByText("화면 공유(VNC)로 열기").click({ timeout: 5000 });
+    } else
+      await device.locator("button.device-connect").click({ timeout: 20_000 });
     await page.waitForFunction(
       () => document.getElementById("session-state")?.textContent === "연결됨",
       null,

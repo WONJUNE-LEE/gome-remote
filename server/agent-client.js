@@ -10,7 +10,7 @@ export const STATUS_TTL_MS = 10_000;
 export const SESSION_TIMEOUT_MS = 10_000;
 const MAX_RESPONSE_BYTES = 128 * 1024;
 
-// kind "rejected": the agent refuses for a state reason, `code` is "permission" or "locked".
+// kind "rejected": the agent refuses for a state reason, `code` is "permission".
 // kind "token": the agent did not accept the gateway's token.
 // kind "unavailable": unreachable, too slow, or an answer that makes no sense.
 export class AgentError extends Error {
@@ -184,13 +184,9 @@ export function createAgentClient({
         rejectedToken(target);
         throw new AgentError("token");
       }
-      const code = res.json?.code;
-      if (
-        (res.status === 403 || res.status === 423) &&
-        ["permission", "locked"].includes(code)
-      ) {
+      if (res.status === 403 && res.json?.code === "permission") {
         cache.delete(target.id); // the tile should show the new state at once
-        throw new AgentError("rejected", code);
+        throw new AgentError("rejected", "permission");
       }
       throw new AgentError("unavailable");
     },

@@ -10,6 +10,10 @@ export class Refusal extends Error {
   }
 }
 
+// What the caller sent cannot be used.
+export const badInput = () =>
+  new Refusal(400, "요청을 처리할 수 없습니다. 입력값을 확인해주세요.");
+
 export function json(res, status, value) {
   res.writeHead(status, {
     "Content-Type": "application/json",
@@ -28,14 +32,19 @@ export async function readObject(req, limit = 8192) {
     throw new Refusal(415, "JSON required.");
   let size = 0;
   const chunks = [];
-  for await (const chunk of req) {
-    size += chunk.length;
-    if (size > limit) throw new Refusal(413, "Request too large.");
-    chunks.push(chunk);
+  let value;
+  try {
+    for await (const chunk of req) {
+      size += chunk.length;
+      if (size > limit) throw new Refusal(413, "Request too large.");
+      chunks.push(chunk);
+    }
+    value = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+  } catch (error) {
+    throw error instanceof Refusal ? error : badInput();
   }
-  const value = JSON.parse(Buffer.concat(chunks).toString("utf8"));
   if (!value || typeof value !== "object" || Array.isArray(value))
-    throw new Error("Invalid body.");
+    throw badInput();
   return value;
 }
 
@@ -51,8 +60,13 @@ const TYPES = {
 export async function serveFile(req, res, dist, pathname) {
   if (req.method !== "GET" && req.method !== "HEAD")
     throw new Refusal(405, "Method not allowed.");
-  const path =
-    pathname === "/" ? "index.html" : decodeURIComponent(pathname).slice(1);
+  let path = "index.html";
+  if (pathname !== "/")
+    try {
+      path = decodeURIComponent(pathname).slice(1);
+    } catch {
+      throw badInput();
+    }
   const file = resolve(dist, path);
   const type = TYPES[extname(file)];
   if (!type || !file.startsWith(`${resolve(dist)}/`))
