@@ -256,8 +256,10 @@ history before this change; they say nothing about the Rust app.
   `latest.json` names the new version and both 0.6.1 update signatures verify against the
   app's public key. Installed by hand on a Windows PC (0.6.0) and a Mac (0.6.1), owner's
   report: both connect.
-- Not yet seen: an update of the Rust app. On Windows and on the Mac, a downloaded update is
-  installed when the app is quit, and 다시 시작해서 업데이트 installs it and brings the app back.
+- First update of the Rust app: the Windows app went from 0.6.0 to 0.6.1 by itself, 2026-12-22,
+  owner's report (whether by quitting or by 다시 시작해서 업데이트 was not said).
+- Not yet seen: an update on the Mac, installed when the app is quit or with 다시 시작해서
+  업데이트, which must bring the app back.
 
 ## Pending: the Mac agent's device checks (not yet run)
 
