@@ -36,12 +36,20 @@ pub fn fit_to_display(requested: Size, display_px: Size) -> Size {
     Size { w: even(display_px.w as f64 * scale), h: even(display_px.h as f64 * scale) }
 }
 
-/// 60 fps up to 2560x1440 pixels, 45 fps above (the M4 encoder tops out near 48 at 4K).
-pub fn fps_for(size: Size) -> u32 {
-    if size.pixels() <= QHD_PIXELS {
-        60
-    } else {
+/// The frame rate for a stream of `size` from a display that refreshes `refresh` times a second
+/// (`None`: unknown). Up to 2560x1440 pixels 120 from a fast display, else 60; 45 above that (the
+/// M4 encoder tops out near 48 at 4K).
+///
+/// A viewer's 60 Hz screen gains from 120 too: frames that come as often as the screen refreshes
+/// drift against it, so two of them meet in one refresh and none is there for the next. With a
+/// dragged window more than one picture in ten stayed for two refreshes at 60, far fewer at 120.
+pub fn fps_for(size: Size, refresh: Option<f64>) -> u32 {
+    if size.pixels() > QHD_PIXELS {
         45
+    } else if refresh.is_some_and(|hz| hz >= 100.0) {
+        120
+    } else {
+        60
     }
 }
 
@@ -155,10 +163,12 @@ mod tests {
 
     #[test]
     fn frame_rate_steps_down_above_1440p_pixels() {
-        assert_eq!(fps_for(Size { w: 2560, h: 1440 }), 60);
-        assert_eq!(fps_for(Size { w: 1920, h: 1080 }), 60);
-        assert_eq!(fps_for(Size { w: 2560, h: 1442 }), 45);
-        assert_eq!(fps_for(D4K), 45);
+        assert_eq!(fps_for(Size { w: 2560, h: 1440 }, None), 60);
+        assert_eq!(fps_for(Size { w: 1920, h: 1080 }, None), 60);
+        assert_eq!(fps_for(Size { w: 2560, h: 1442 }, None), 45);
+        assert_eq!(fps_for(D4K, Some(120.0)), 45);
+        assert_eq!(fps_for(Size { w: 2560, h: 1440 }, Some(120.0)), 120);
+        assert_eq!(fps_for(Size { w: 2560, h: 1440 }, Some(59.94)), 60, "no more than the display has");
     }
 
     #[test]

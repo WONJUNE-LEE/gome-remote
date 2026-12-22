@@ -45,6 +45,7 @@ fn every_input_message_of_the_contract_parses_to_the_matching_kind() {
             other => panic!("the fixture has a kind the test does not know: {other}"),
         };
         assert!(expected, "{message} parsed as {parsed:?}");
+        assert_eq!(protocol::number(&bytes), message["n"].as_u64(), "{message}");
         kinds.push(kind.to_string());
     }
     for kind in ["pointer", "button", "wheel", "key", "text", "release", "size", "clipboard", "clipboard-watch"] {

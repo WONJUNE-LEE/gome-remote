@@ -14,6 +14,7 @@ pub mod log_limit;
 pub mod paths;
 pub mod peer;
 pub mod pressed;
+pub mod priority;
 pub mod protocol;
 pub mod retry;
 pub mod session;

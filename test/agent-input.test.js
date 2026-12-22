@@ -293,17 +293,19 @@ test("lone surrogates become U+FFFD so every message is valid JSON for the agent
 });
 
 test("every message has the shape agent/mac/src/protocol.rs parses", () => {
-  assert.deepEqual(JSON.parse(message.pointer({ x: 0.25, y: 1 })), {
+  assert.deepEqual(JSON.parse(message.pointer({ x: 0.25, y: 1 }, 3)), {
     type: "pointer",
     x: 0.25,
     y: 1,
+    n: 3,
   });
-  assert.deepEqual(JSON.parse(message.button(2, true, { x: 0, y: 0.5 })), {
+  assert.deepEqual(JSON.parse(message.button(2, true, { x: 0, y: 0.5 }, 4)), {
     type: "button",
     b: 2,
     down: true,
     x: 0,
     y: 0.5,
+    n: 4,
   });
   assert.deepEqual(JSON.parse(message.wheel({ x: 0, y: -120 })), {
     type: "wheel",
@@ -326,8 +328,8 @@ test("every message has the shape agent/mac/src/protocol.rs parses", () => {
     h: 1080,
   });
   for (const small of [
-    message.pointer({ x: 0.123456, y: 0.123456 }),
-    message.button(0, false, { x: 1, y: 1 }),
+    message.pointer({ x: 0.123456, y: 0.123456 }, 1e9),
+    message.button(0, false, { x: 1, y: 1 }, 1e9),
     message.key("ControlRight", true),
   ])
     assert.ok(small.length < 512);

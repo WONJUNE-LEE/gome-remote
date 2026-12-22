@@ -360,6 +360,27 @@ fn a_new_offer_takes_over_without_stopping_the_capture() {
 }
 
 #[test]
+fn a_move_that_arrives_late_is_dropped_and_a_button_never_is() {
+    let rig = rig();
+    let (hooks, _peer) = rig.open();
+    let pointer = |x: f64, n: u64| format!(r#"{{"type":"pointer","x":{x},"y":0.5,"n":{n}}}"#);
+    hooks.input(pointer(0.1, 1).as_bytes());
+    hooks.input(pointer(0.3, 3).as_bytes());
+    hooks.input(pointer(0.2, 2).as_bytes()); // overtaken
+    hooks.input(br#"{"type":"button","b":0,"down":true,"x":0.4,"y":0.5,"n":5}"#);
+    hooks.input(pointer(0.35, 4).as_bytes()); // from before the press
+    hooks.input(br#"{"type":"button","b":0,"down":false,"x":0.45,"y":0.5,"n":2}"#);
+    hooks.input(br#"{"type":"pointer","x":0.9,"y":0.5}"#); // a page without numbers
+    let handled: Vec<String> = rig.log.all().into_iter().filter(|line| line.starts_with("input")).collect();
+    let places: Vec<bool> = ["0.1", "0.3", "0.4", "0.45", "0.9"]
+        .iter()
+        .zip(&handled)
+        .map(|(x, line)| line.contains(&format!("x: {x},")))
+        .collect();
+    assert_eq!((handled.len(), places), (5, vec![true; 5]), "{handled:?}");
+}
+
+#[test]
 fn a_replaced_session_has_what_it_held_released_when_it_is_replaced() {
     let rig = rig();
     let (hooks, _first) = rig.open();
@@ -427,6 +448,7 @@ fn hooks_of_a_session_that_is_not_installed_yet_touch_nothing() {
         peer: OnceLock::new(),
         me: Weak::new(),
         ticking: AtomicBool::new(false),
+        newest: AtomicU64::new(0),
     };
     let before = rig.log.all();
     stray.input(KEY_A);
@@ -587,6 +609,7 @@ fn a_peer_that_is_dead_when_the_capture_step_runs_leaves_no_capture_running() {
         peer: OnceLock::new(),
         me: Weak::new(),
         ticking: AtomicBool::new(false),
+        newest: AtomicU64::new(0),
     };
     begin_capture(&core, &late, 1, &peer);
     assert_eq!(rig.log.count("start"), 1, "no second start for a dead peer");
@@ -1080,6 +1103,7 @@ fn the_end_of_a_session_drops_the_text_it_held() {
         peer: OnceLock::new(),
         me: Weak::new(),
         ticking: AtomicBool::new(false),
+        newest: AtomicU64::new(0),
     };
     rig.board.set_locked(true);
     own.clip().inbound(&rig.board, "pw", false);

@@ -155,6 +155,8 @@ struct Hooks {
     me: Weak<Hooks>,
     /// Whether this session's ticker thread was started (one per session).
     ticking: AtomicBool,
+    /// The number of the newest pointer or button message (`protocol::number`).
+    newest: AtomicU64,
 }
 
 impl Hooks {
@@ -279,6 +281,15 @@ impl PeerHooks for Hooks {
                 self.clip().release();
                 self.core.parts.input.handle(InputMsg::Release);
             }
+            Some(message @ (InputMsg::Pointer { .. } | InputMsg::Button { .. })) => {
+                let number = protocol::number(data);
+                let newest = self.newest.fetch_max(number.unwrap_or(0), Relaxed);
+                // A button is never dropped: it comes over the channel that loses nothing.
+                let late = number.is_some_and(|n| n <= newest) && matches!(message, InputMsg::Pointer { .. });
+                if !late {
+                    self.core.parts.input.handle(message);
+                }
+            }
             Some(message) => self.core.parts.input.handle(message),
             None => {
                 if data.len() > protocol::MAX_TEXT_MESSAGE {
@@ -370,6 +381,7 @@ impl Backend for Sessions {
             peer: OnceLock::new(),
             me: me.clone(),
             ticking: AtomicBool::new(false),
+            newest: AtomicU64::new(0),
         });
         // The offer is accepted before anything else changes: a bad offer must not end a good session.
         let (answer, peer) = (parts.accept)(&request.sdp, params, hooks.clone())?;

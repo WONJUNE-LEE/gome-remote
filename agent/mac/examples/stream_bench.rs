@@ -6,7 +6,8 @@
 //!   cargo run --release --example stream_bench -- <tailnet ip> <pages.nv12>
 //!
 //! `pages.nv12` is a tall 3840-wide NV12 picture (two "pages" below each other). The control
-//! `STILL_SECONDS` puts a longer still period before every round. The control
+//! `SCENE=drag` shows a window that follows the pointer messages instead (`DRAG=1` on the
+//! receiving side), which measures the whole way round. `STILL_SECONDS` puts a longer still period before every round. The control
 //! port is loopback only (reach it through `ssh -L`); media goes over the tailnet as always.
 #[cfg(target_os = "macos")]
 fn main() {
@@ -81,8 +82,15 @@ mod bench {
             false
         }
     }
-    impl Input for Quiet {
-        fn handle(&self, _message: InputMsg) {}
+    /// Where the pointer was last put. Nothing is posted to this Mac.
+    #[derive(Clone, Default)]
+    struct Pointer(Arc<Mutex<Option<(f64, f64)>>>);
+    impl Input for Pointer {
+        fn handle(&self, message: InputMsg) {
+            if let InputMsg::Pointer { x, y } = message {
+                *self.0.lock().unwrap() = Some((x, y));
+            }
+        }
         fn release_all(&self) {}
         fn type_keys(&self, _text: &str) {}
     }
@@ -94,6 +102,17 @@ mod bench {
         scroll: usize,
         typed: usize,
         dialog: bool,
+        /// The top left corner of a window over the page.
+        window: Option<(usize, usize)>,
+    }
+
+    /// The window stands where the pointer is. The driver counts its positions in the last digits
+    /// of y; that number comes back in the picture.
+    fn dragged(pointer: Option<(f64, f64)>) -> (Screen, u32) {
+        let screen = Screen { page: 0, scroll: 600, ..Screen::default() };
+        let Some((x, y)) = pointer else { return (screen, 0) };
+        let at = ((x * W as f64) as usize & !1, (y * H as f64) as usize & !1);
+        (Screen { window: Some(at), ..screen }, ((y - 0.3) * 1e7).round() as u32)
     }
 
     /// One 12 s round of work, after `still` more seconds of nothing. Returns the screen and the
@@ -101,7 +120,7 @@ mod bench {
     fn screen_at(t: f64, still: f64) -> (Screen, &'static str) {
         let round = (t / (12.0 + still)) as usize;
         let t = (t % (12.0 + still) - still).max(0.0);
-        let base = Screen { page: 0, scroll: ((round * 400) % 1600) & !1, typed: 0, dialog: false };
+        let base = Screen { page: 0, scroll: ((round * 400) % 1600) & !1, ..Screen::default() };
         let ease = |x: f64| x * x * (3.0 - 2.0 * x);
         let scrolled = Screen { scroll: base.scroll + 1400, ..base };
         match t {
@@ -162,6 +181,20 @@ mod bench {
                     let src = pages.as_ptr().add(from + (first + y) * W);
                     std::ptr::copy_nonoverlapping(src, dst.add(y * stride), W);
                 }
+                if let Some((left, over)) = screen.window {
+                    // 1700x1100 of the light page, under a grey title bar.
+                    let (from, rows, over) = if plane == 0 { (from, 1100, over) } else { (from, 550, over / 2) };
+                    let page = if plane == 0 { tall / 2 + 200 } else { (tall / 2 + 200) / 2 };
+                    for y in 0..rows.min(if plane == 0 { H } else { H / 2 } - over) {
+                        let to = dst.add((over + y) * stride + left);
+                        if y < if plane == 0 { 56 } else { 28 } {
+                            std::ptr::write_bytes(to, if plane == 0 { 205 } else { 128 }, 1700);
+                        } else {
+                            let src = pages.as_ptr().add(from + (page + y) * W + 400);
+                            std::ptr::copy_nonoverlapping(src, to, 1700);
+                        }
+                    }
+                }
                 if plane == 0 {
                     let fill = |x: usize, y: usize, w: usize, h: usize, v: u8| {
                         for row in y..y + h {
@@ -219,12 +252,13 @@ mod bench {
 
     /// Delivers a frame whenever the screen changed, at the configured rate, as
     /// ScreenCaptureKit does.
-    fn source(pages: Arc<Vec<u8>>, log: Shared) -> StartFn {
+    fn source(pages: Arc<Vec<u8>>, log: Shared, pointer: Pointer) -> StartFn {
         Arc::new(move |cfg: CaptureConfig, on_frame: FrameFn, _: StopFn| {
             let (fps, run) = (Arc::new(AtomicU32::new(cfg.fps as u32)), Arc::new(AtomicBool::new(true)));
             let stream = Synthetic { fps: fps.clone(), run: run.clone() };
-            let (pages, log) = (pages.clone(), log.clone());
+            let (pages, log, pointer) = (pages.clone(), log.clone(), pointer.clone());
             let still = std::env::var("STILL_SECONDS").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0);
+            let drag = std::env::var("SCENE").is_ok_and(|scene| scene == "drag");
             std::thread::spawn(move || {
                 let (w, h, fmt) = (cf_i32(W as i32), cf_i32(H as i32), cf_i32(0x34323076));
                 let attrs = cf_dict(&[
@@ -246,10 +280,16 @@ mod bench {
                 };
                 let (mut shown, mut id, mut next) = (None, 0u32, Instant::now());
                 while run.load(Relaxed) {
-                    let (screen, what) = screen_at(start.elapsed().as_secs_f64(), still);
-                    if shown != Some(screen) {
-                        shown = Some(screen);
-                        id += 1;
+                    let (screen, what, number) = if drag {
+                        let (screen, number) = dragged(*pointer.0.lock().unwrap());
+                        (screen, "drag", Some(number))
+                    } else {
+                        let (screen, what) = screen_at(start.elapsed().as_secs_f64(), still);
+                        (screen, what, None)
+                    };
+                    if shown != Some((screen, number)) {
+                        shown = Some((screen, number));
+                        id = number.unwrap_or(id + 1);
                         let frame = draw(pool.0, &pages, screen, id & 0xffff);
                         let now = Instant::now();
                         {
@@ -367,15 +407,16 @@ mod bench {
         let log: Shared =
             Arc::new(Mutex::new(Log { start: Instant::now(), frames: vec![], rates: vec![], encoded: vec![] }));
         let watched = log.clone();
+        let pointer = Pointer::default();
         let sessions = Sessions::new(Parts {
             bind: ip.parse().expect("an ip address"),
             platform: Box::new(Quiet),
             board: Box::new(Quiet),
             capture: Box::new(Measured {
-                pipeline: Pipeline::from_source(source(pages, log.clone())),
+                pipeline: Pipeline::from_source(source(pages, log.clone(), pointer.clone())),
                 log: log.clone(),
             }),
-            input: Box::new(Quiet),
+            input: Box::new(pointer),
             accept: Box::new(move |sdp, params, hooks| {
                 peer::accept(sdp, params, Arc::new(Watched { hooks, log: watched.clone() }))
             }),

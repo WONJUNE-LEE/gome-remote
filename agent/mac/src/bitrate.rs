@@ -15,15 +15,24 @@ const MIN_STEP: f64 = 0.10;
 /// so an estimate no higher than the encoder's rate makes every large frame (a window that opens,
 /// the first frame of a scroll) and whatever follows it wait 100 to 150 ms.
 const PACING_HEADROOM: u32 = 4;
-/// A drop of the estimate is believed only when the path was kept busy this long: with half of
-/// what it is believed to carry, or with `LOAD_BPS` where that is less. One large frame (a window
-/// that opens) is not enough.
-const LOAD_WINDOW: Duration = Duration::from_millis(500);
+/// A path that is too slow for what is sent builds a queue, and every packet then waits in it:
+/// the round trip stays this much over the best one, without coming back once within `WINDOW`. A
+/// Wi-Fi path that pauses or loses packets for some 25 ms comes back in between.
+const QUEUE: Duration = Duration::from_millis(40);
+const WINDOW: Duration = Duration::from_millis(500);
+/// Only with enough on the way, half of what is believed or this: a browser acknowledges a few
+/// small packets late, which looks the same.
 const LOAD_BPS: u32 = 8_000_000;
-/// ... or when this much of what was sent got lost, if that was more than a still screen sends
-/// (where a single lost packet is a tenth of a second's).
-const LOSS: f32 = 0.10;
+/// ... or its queue is short and it throws away this much of what is sent in a second, if that was
+/// more than a still screen sends (where a single lost packet is a tenth of a second's).
+const LOSS: f32 = 0.20;
 const LOSS_BYTES: u64 = 60_000;
+/// The best round trip is looked for among those of this long.
+const BEST_WITHIN: Duration = Duration::from_secs(60);
+/// The believed rate falls to half at most within this long. The acknowledged bitrate an estimate
+/// comes from is that of the last 150 ms and can be next to nothing. A path that really is slower
+/// halves the rate again.
+const STEP: Duration = Duration::from_secs(1);
 /// No probes for this long after an estimate was not believed: on Wi-Fi a probe of 15 ms often
 /// reads low as well, and the estimator would be restarted again and again.
 const PROBE_PAUSE: Duration = Duration::from_secs(5);
@@ -45,18 +54,21 @@ pub struct Verdict {
 /// On a delay overuse str0m sets its estimate to 0.85 x the acknowledged bitrate. A nearly still
 /// screen sends a few hundred kbit/s, so one late packet on a Wi-Fi path that carries 80 Mbit/s
 /// takes the estimate to tens of kbit/s, and the next scroll begins blurred, short of frames and
-/// paced at that rate. A drop is therefore believed only when the path was under load; otherwise
-/// the estimator is restarted at the last rate that was believed. When the path did get slower
-/// meanwhile, the first real load shows it.
+/// paced at that rate; dragging a window began at 57 and was at 2 Mbit/s a second later. A drop is
+/// therefore believed only when the path shows that it is too slow (`congested`); otherwise the
+/// estimator is restarted at the last rate that was believed.
 pub struct PathRate {
     ceiling: u32,
     believed: u32,
     sent: VecDeque<(Instant, usize)>,
+    trips: VecDeque<(Instant, Duration)>,
     /// When the pacer will have sent everything it was given.
     clear_at: Option<Instant>,
-    /// A drop was believed: the path is explored again as soon as it is idle.
+    /// A drop was believed: the path is explored again as soon as its queue is gone.
     dropped: bool,
     quiet_until: Option<Instant>,
+    /// How low the rate may go, and until when that holds (`STEP`).
+    step: Option<(Instant, u32)>,
 }
 
 impl PathRate {
@@ -66,9 +78,11 @@ impl PathRate {
             ceiling: cap.saturating_mul(PACING_HEADROOM),
             believed: initial.max(FLOOR_BPS),
             sent: VecDeque::new(),
+            trips: VecDeque::new(),
             clear_at: None,
             dropped: false,
             quiet_until: None,
+            step: None,
         }
     }
 
@@ -89,24 +103,49 @@ impl PathRate {
     }
 
     fn forget(&mut self, now: Instant) {
-        while self.sent.front().is_some_and(|(at, _)| now.saturating_duration_since(*at) > LOAD_WINDOW) {
+        while self.sent.front().is_some_and(|(at, _)| now.saturating_duration_since(*at) > WINDOW) {
             self.sent.pop_front();
         }
     }
 
-    /// The lowest rate a drop may lead to now, or `None` when the path had too little to do for a
-    /// drop to mean anything. Without loss it is half of what was believed: the acknowledged
-    /// bitrate the estimate comes from is that of the last 150 ms, and a Wi-Fi path that pauses
-    /// for 100 ms in the middle of a scroll takes it from 80 to 2 Mbit/s. A path that really is
-    /// slower halves the rate again half a second later.
-    fn lowest(&mut self, now: Instant, loss: f32) -> Option<u32> {
+    fn congested(&mut self, now: Instant, loss: f32) -> bool {
         self.forget(now);
         let bytes: u64 = self.sent.iter().map(|(_, bytes)| *bytes as u64).sum();
-        let bps = bytes * 8 * 1000 / LOAD_WINDOW.as_millis() as u64;
         if loss >= LOSS && bytes >= LOSS_BYTES {
-            return Some(FLOOR_BPS);
+            return true;
         }
-        (bps >= (self.believed / 2).min(LOAD_BPS) as u64).then(|| (self.believed / 2).max(FLOOR_BPS))
+        let bps = bytes * 8 * 1000 / WINDOW.as_millis() as u64;
+        if bps < (self.believed / 2).min(LOAD_BPS) as u64 {
+            return false;
+        }
+        let best = self.best_trip();
+        let recent = || self.trips.iter().filter(|(at, _)| now.saturating_duration_since(*at) <= WINDOW);
+        best.is_some_and(|best| recent().count() >= 3 && recent().all(|(_, trip)| *trip > best + QUEUE))
+    }
+
+    fn lower(&mut self, now: Instant, estimate: u32) {
+        let lowest = match self.step {
+            Some((until, lowest)) if now < until => lowest,
+            _ => {
+                let lowest = (self.believed / 2).max(FLOOR_BPS);
+                self.step = Some((now + STEP, lowest));
+                lowest
+            }
+        };
+        self.believed = estimate.max(lowest);
+    }
+
+    /// The best round trip of late, for the log.
+    pub fn best_trip(&self) -> Option<Duration> {
+        self.trips.iter().map(|(_, trip)| *trip).min()
+    }
+
+    /// The round trip of the packet that was acknowledged last.
+    pub fn trip(&mut self, now: Instant, trip: Duration) {
+        self.trips.push_back((now, trip));
+        while self.trips.front().is_some_and(|(at, _)| now.saturating_duration_since(*at) > BEST_WITHIN) {
+            self.trips.pop_front();
+        }
     }
 
     /// `loss` is the share of the last second's packets that got lost.
@@ -115,14 +154,13 @@ impl PathRate {
         // describe what is sent; the floor is also the slowest pacing that carries the stream.
         let estimate = estimate_bps.min(u32::MAX as u64) as u32;
         let much_lower = (estimate as f64) < self.believed as f64 * (1.0 - MIN_STEP);
-        let lowest = self.lowest(now, loss);
-        let mut explore = false;
-        if let Some(lowest) = lowest {
-            self.dropped |= much_lower;
-            self.believed = estimate.max(lowest);
-        } else {
-            self.believed = self.believed.max(estimate);
-            explore = std::mem::take(&mut self.dropped);
+        let congested = self.congested(now, loss);
+        self.dropped |= congested && much_lower;
+        let explore = !congested && std::mem::take(&mut self.dropped);
+        if estimate >= self.believed {
+            self.believed = estimate;
+        } else if congested {
+            self.lower(now, estimate);
         }
         // Whatever the estimator holds besides, it paces: it has to start over at what is believed.
         let restart = explore || much_lower && estimate < self.believed;
@@ -194,86 +232,91 @@ mod tests {
         path
     }
 
-    /// Half a second of a stream of `bps`, 60 frames a second, ending at the returned time.
-    fn stream(path: &mut PathRate, from: Instant, bps: u32) -> Instant {
+    /// Half a second of a stream of `bps`, 60 frames a second, on a path whose packets come back
+    /// after `trips` (milliseconds, in turn). Ends at the returned time.
+    fn stream(path: &mut PathRate, from: Instant, bps: u32, trips: &[u64]) -> Instant {
         let mut at = from;
-        for _ in 0..31 {
+        for i in 0..31 {
             path.sent(at, (bps / 60 / 8) as usize);
+            if i % 6 == 0 {
+                path.trip(at, Duration::from_millis(trips[i / 6 % trips.len()]));
+            }
             at += Duration::from_micros(16_667);
         }
         at
     }
+    const GOOD: &[u64] = &[8];
+    const QUEUED: &[u64] = &[150];
 
     #[test]
     fn a_collapse_on_a_still_screen_restarts_the_estimator_where_it_was_and_the_encoder_keeps_its_rate() {
         let t = Instant::now();
         let mut path = wide_path(t);
+        path.trip(t, Duration::from_millis(8));
         for i in 0..5 {
-            path.sent(t + Duration::from_millis(i * 100), 1_000); // the still screen's repeats
+            let at = t + Duration::from_millis(i * 100);
+            path.sent(at, 1_000); // the still screen's repeats, acknowledged when the browser gets to it
+            path.trip(at, Duration::from_millis(110));
         }
-        let verdict = path.judge(t + Duration::from_millis(500), 90_000, 0.0);
+        let verdict = path.judge(t + Duration::from_millis(500), 90_000, 0.1);
         assert_eq!(verdict, Verdict { bps: 40 * MBPS, desired: 0, restart: true }, "and no probes for a while");
         let later = path.judge(t + Duration::from_millis(500) + PROBE_PAUSE, 40_000_000, 0.0);
         assert_eq!(later, Verdict { bps: 40 * MBPS, desired: 40 * MBPS, restart: false }, "probing goes on after it");
     }
 
     #[test]
-    fn one_large_frame_is_not_a_load() {
-        let t = Instant::now();
+    fn a_path_that_pauses_and_loses_a_little_keeps_its_rate() {
+        let mut t = Instant::now();
         let mut path = wide_path(t);
-        path.sent(t, 440_000); // a window that opens
-        assert_eq!(path.judge(t + Duration::from_millis(200), 9_000_000, 0.0).bps, 40 * MBPS);
+        for _ in 0..10 {
+            t = stream(&mut path, t, 20 * MBPS, &[8, 60, 90, 12]);
+            assert_eq!(path.judge(t, 300_000, 0.12).bps, 40 * MBPS);
+        }
     }
 
     #[test]
-    fn a_drop_under_load_is_believed_and_explored_once_the_screen_is_still() {
+    fn a_standing_queue_is_believed_and_the_path_explored_once_it_is_gone() {
         let t = Instant::now();
         let mut path = wide_path(t);
-        let t = stream(&mut path, t, 12 * MBPS);
+        let t = stream(&mut path, t, 20 * MBPS, GOOD);
+        let t = stream(&mut path, t + WINDOW, 20 * MBPS, QUEUED);
         let slow = path.judge(t, 25_000_000, 0.0);
         assert_eq!(slow, Verdict { bps: 25 * MBPS, desired: 25 * MBPS, restart: false });
-        let still = path.judge(t + Duration::from_secs(1), 25_000_000, 0.0);
-        assert_eq!(still, Verdict { restart: true, ..slow }, "a new estimator probes at once");
-        assert!(!path.judge(t + Duration::from_secs(2), 25_000_000, 0.0).restart, "once");
+        let t = stream(&mut path, t + WINDOW, 20 * MBPS, GOOD);
+        let better = path.judge(t, 25_000_000, 0.0);
+        assert_eq!(better, Verdict { restart: true, ..slow }, "a new estimator probes at once");
+        assert!(!path.judge(t, 25_000_000, 0.0).restart, "once");
     }
 
     #[test]
-    fn a_pause_of_the_path_in_the_middle_of_a_scroll_halves_the_rate_at_most() {
+    fn one_event_halves_the_rate_at_most_and_a_slower_path_halves_it_again() {
+        let mut t = Instant::now();
+        let mut path = wide_path(t);
+        t = stream(&mut path, t, 20 * MBPS, GOOD);
+        t = stream(&mut path, t + WINDOW, 20 * MBPS, QUEUED);
+        assert_eq!(path.judge(t, 300_000, 0.0), Verdict { bps: 20 * MBPS, desired: 0, restart: true });
+        assert_eq!(path.judge(t, 300_000, 0.5).bps, 20 * MBPS, "however often it is read");
+        for expected in [10, 5, 2, 2] {
+            t = stream(&mut path, t + STEP, 20 * MBPS, QUEUED);
+            assert_eq!(path.judge(t, 300_000, 0.0).bps / MBPS, expected);
+        }
+        assert_eq!(path.judge(t, 300_000, 0.0).bps, FLOOR_BPS);
+    }
+
+    #[test]
+    fn heavy_loss_is_believed_without_a_queue() {
         let t = Instant::now();
         let mut path = wide_path(t);
-        let t = stream(&mut path, t, 12 * MBPS);
-        let paused = path.judge(t, 300_000, 0.0);
-        assert_eq!(paused, Verdict { bps: 20 * MBPS, desired: 0, restart: true });
-        assert_eq!(path.judge(t, 20_000_000, 0.0).bps, 20 * MBPS, "the restarted estimator goes on from there");
-        assert_eq!(path.judge(t, 300_000, 0.0).bps, 10 * MBPS, "a slower path says so again");
+        let t = stream(&mut path, t, 20 * MBPS, GOOD);
+        assert_eq!(path.judge(t, 25_000_000, 0.3).bps, 25 * MBPS);
     }
 
     #[test]
-    fn heavy_loss_is_believed_without_a_load() {
-        let t = Instant::now();
-        let mut path = wide_path(t);
-        path.sent(t, 440_000);
-        assert_eq!(path.judge(t + Duration::from_millis(200), 9_000_000, 0.2).bps, 9 * MBPS);
-        // One packet of a still screen's ten a second is not heavy loss.
-        let mut path = wide_path(t);
-        path.sent(t, 1_000);
-        assert_eq!(path.judge(t + Duration::from_millis(200), 90_000, 0.1).bps, 40 * MBPS);
-    }
-
-    #[test]
-    fn a_small_dip_on_a_still_screen_is_passed_over() {
+    fn a_small_dip_is_passed_over() {
         let t = Instant::now();
         let mut path = wide_path(t);
         let verdict = path.judge(t, 37_000_000, 0.0);
         assert_eq!(verdict, Verdict { bps: 40 * MBPS, desired: 40 * MBPS, restart: false });
-    }
-
-    #[test]
-    fn under_the_floor_the_estimator_restarts_at_the_floor() {
-        let t = Instant::now();
-        let mut path = wide_path(t);
-        let t = stream(&mut path, t, 12 * MBPS);
-        assert_eq!(path.judge(t, 300_000, 0.2), Verdict { bps: FLOOR_BPS, desired: 0, restart: true });
     }
 
     #[test]
