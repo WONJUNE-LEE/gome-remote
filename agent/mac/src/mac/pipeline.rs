@@ -2,24 +2,22 @@
 //! spike's `main.rs` (frame callback, keepalive thread); new: it can be started, resized,
 //! re-targeted at another peer and stopped, the encoder follows the size of the frames it
 //! receives, and it tracks black frames for the status.
-use super::capture::{self, Capture, CaptureConfig};
+use super::capture::{self, CaptureConfig, StartFn, Stream};
 use super::encoder::{Config as EncoderConfig, Encoder, FrameSink};
 use super::ffi::*;
 use super::scale::Scaler;
 use super::system;
 use crate::black::{luma_is_black, BlackWatch};
 use crate::frame::FrameTarget;
-use crate::keepalive::Ages;
-use crate::refine::{apply_step, Encoding, Refine};
+use crate::keepalive::{should_resubmit, Ages};
 use crate::retry::RetryGate;
 use crate::size::{bitrate_cap, fps_for, needs_scale, Size};
 use crate::stats::{Counters, StatsReport};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const QUEUE_DEPTH: isize = 3;
-const KEY_INTERVAL: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Copy)]
 struct Plan {
@@ -29,6 +27,7 @@ struct Plan {
 }
 
 struct Inner {
+    source: StartFn,
     encoder: Mutex<Option<Encoder>>,
     /// Paces attempts to create an encoder session after one failed.
     encoder_gate: Mutex<RetryGate>,
@@ -37,8 +36,12 @@ struct Inner {
     scaler: Mutex<Option<Scaler>>,
     scale_failures: AtomicU64,
     last_submit: Mutex<Instant>,
+    /// The size of the last frame that left the encoder.
+    last_bytes: AtomicUsize,
+    /// The last captured frame was held back because the target was behind.
+    held: AtomicBool,
     sink: Arc<Mutex<Option<Arc<dyn FrameTarget>>>>,
-    capture: Mutex<Option<Capture>>,
+    capture: Mutex<Option<Box<dyn Stream>>>,
     running: AtomicBool,
     plan: Mutex<Plan>,
     black: Mutex<BlackWatch>,
@@ -56,15 +59,25 @@ pub struct Pipeline {
 
 impl Default for Pipeline {
     fn default() -> Self {
+        Pipeline::from_source(Arc::new(capture::start))
+    }
+}
+
+impl Pipeline {
+    /// A pipeline fed by `source` in place of ScreenCaptureKit.
+    pub fn from_source(source: StartFn) -> Self {
         let now = Instant::now();
         Pipeline {
             inner: Arc::new(Inner {
+                source,
                 encoder: Mutex::new(None),
                 encoder_gate: Mutex::new(RetryGate::default()),
                 last_frame: Mutex::new(None),
                 scaler: Mutex::new(None),
                 scale_failures: AtomicU64::new(0),
                 last_submit: Mutex::new(now),
+                last_bytes: AtomicUsize::new(0),
+                held: AtomicBool::new(false),
                 sink: Arc::new(Mutex::new(None)),
                 capture: Mutex::new(None),
                 running: AtomicBool::new(false),
@@ -80,9 +93,7 @@ impl Default for Pipeline {
             }),
         }
     }
-}
 
-impl Pipeline {
     /// Starts capturing at `size`, or re-targets a running capture at `target` and the new size.
     pub fn start(&self, size: Size, bitrate: u32, target: Arc<dyn FrameTarget>) -> Result<(), String> {
         let inner = &self.inner;
@@ -111,7 +122,7 @@ impl Pipeline {
         let me = self.clone();
         let on_stop: capture::StopFn = Arc::new(move || me.on_stream_stopped(epoch));
         inner.running.store(true, Relaxed);
-        let capture = match capture::start(config, on_frame, on_stop) {
+        let capture = match (inner.source)(config, on_frame, on_stop) {
             Ok(capture) => capture,
             Err(e) => {
                 inner.running.store(false, Relaxed);
@@ -199,11 +210,6 @@ impl Pipeline {
 
     pub fn set_bitrate(&self, bps: u32) {
         self.inner.plan.lock().unwrap().bitrate = bps;
-        self.set_encoder_bitrate(bps);
-    }
-
-    /// Changes the encoder's rate only; the plan keeps the target the refresh returns to.
-    fn set_encoder_bitrate(&self, bps: u32) {
         if let Some(encoder) = self.inner.encoder.lock().unwrap().as_mut() {
             encoder.set_bitrate(bps as i32);
         }
@@ -226,6 +232,7 @@ impl Pipeline {
         let inner = self.inner.clone();
         Arc::new(move |frame| {
             let bytes = frame.data.len() as u64;
+            inner.last_bytes.store(frame.data.len(), Relaxed);
             if let Some(peer) = inner.sink.lock().unwrap().as_ref() {
                 if peer.send_frame(frame) {
                     inner.sent.sent(bytes);
@@ -282,7 +289,17 @@ impl Pipeline {
         }
         // 2. Keep the frame for the keepalive thread, then encode it.
         *inner.last_frame.lock().unwrap() = Some((PixBuf::retain(pixel_buffer), at));
-        self.submit(pixel_buffer, None);
+        // 3. Unless too much is waiting to go out already: the keepalive thread then encodes
+        //    whatever is on the screen as soon as there is room.
+        let behind = self.behind();
+        inner.held.store(behind, Relaxed);
+        if !behind {
+            self.submit(pixel_buffer, None);
+        }
+    }
+
+    fn behind(&self) -> bool {
+        self.inner.sink.lock().unwrap().as_ref().is_some_and(|target| target.behind())
     }
 
     fn is_black(pixel_buffer: CVPixelBufferRef) -> bool {
@@ -304,14 +321,17 @@ impl Pipeline {
     }
 
     /// Encodes `pixel_buffer`, first making sure the encoder has the buffer's size. A
-    /// keepalive thread passes its epoch, so one of an earlier run cannot submit after a restart.
-    fn submit(&self, pixel_buffer: CVPixelBufferRef, epoch: Option<u64>) {
+    /// keepalive thread passes its epoch, so one of an earlier run cannot submit after a restart,
+    /// and when its frame was captured: with a newer one there the picture would jump back.
+    fn submit(&self, pixel_buffer: CVPixelBufferRef, repeat: Option<(u64, Instant)>) {
         let inner = &self.inner;
         let (w, h) =
             unsafe { (CVPixelBufferGetWidth(pixel_buffer) as i32, CVPixelBufferGetHeight(pixel_buffer) as i32) };
         let mut encoder = inner.encoder.lock().unwrap();
-        if !inner.running.load(Relaxed) || epoch.is_some_and(|e| e != inner.epoch.load(Relaxed)) {
-            return; // stopped or restarted meanwhile; `stop` clears the encoder under this lock
+        let newest = || inner.last_frame.lock().unwrap().as_ref().map(|(_, at)| *at);
+        let stale = |(epoch, at)| epoch != inner.epoch.load(Relaxed) || newest() != Some(at);
+        if !inner.running.load(Relaxed) || repeat.is_some_and(stale) {
+            return; // stopped, restarted or overtaken meanwhile; `stop` clears the encoder under this lock
         }
         if encoder.as_ref().map(|e| (e.width(), e.height())) != Some((w, h)) {
             // After a failure nothing is retried for a while, so a broken encoder costs one log
@@ -320,13 +340,7 @@ impl Pipeline {
                 return;
             }
             let plan = *inner.plan.lock().unwrap();
-            let config = EncoderConfig {
-                width: w,
-                height: h,
-                fps: plan.fps as i32,
-                bitrate_bps: plan.bitrate as i32,
-                key_interval: KEY_INTERVAL,
-            };
+            let config = EncoderConfig { width: w, height: h, fps: plan.fps as i32, bitrate_bps: plan.bitrate as i32 };
             match Encoder::new(config, self.frame_sink()) {
                 Ok(new) => {
                     inner.encoder_gate.lock().unwrap().succeeded();
@@ -346,15 +360,18 @@ impl Pipeline {
     }
 
     /// ScreenCaptureKit only delivers a frame when the screen changes: repeat the last one
-    /// when a keyframe is pending and as a low-rate keepalive on a still screen. Once per
-    /// still period the repeat is a sharper keyframe (`refine`).
+    /// when a keyframe is pending, to sharpen a picture that has just come to rest, and as a
+    /// low-rate keepalive on a still screen (`keepalive`). A frame that was held back goes out here.
     fn keepalive_loop(&self, epoch: u64) {
         let inner = &self.inner;
-        let mut refine = Refine::default();
         // The counters run across sessions: start from their current values, not from zero.
         let mut report = StatsReport::begin(Instant::now(), &inner.sent);
+        // The captured frame that was repeated last, by the time of its capture.
+        let mut repeated = None;
         while inner.running.load(Relaxed) && inner.epoch.load(Relaxed) == epoch {
             std::thread::sleep(Duration::from_millis(2));
+            // Taken before the frame is looked at: the frame that was held back is then in it.
+            let held = inner.held.swap(false, Relaxed);
             let snapshot = inner.last_frame.lock().unwrap().as_ref().map(|(pb, at)| (PixBuf::retain(pb.0), *at));
             let Some((pixel_buffer, captured)) = snapshot else { continue };
             let pending = inner.encoder.lock().unwrap().as_ref().map(|e| e.keyframe_pending()).unwrap_or(false);
@@ -362,37 +379,21 @@ impl Pipeline {
                 since_capture: captured.elapsed(),
                 since_submit: inner.last_submit.lock().unwrap().elapsed(),
                 keyframe_pending: pending,
+                repeated: repeated == Some(captured),
+                last_bytes: inner.last_bytes.load(Relaxed),
             };
-            let step = refine.poll(ages.since_capture);
-            let (target, cap) = {
-                let plan = inner.plan.lock().unwrap();
-                (plan.bitrate, bitrate_cap(plan.size))
-            };
-            apply_step(step, target, cap, &ages, &mut Repeat { pipeline: self, pixel_buffer: pixel_buffer.0, epoch });
+            if held || should_resubmit(&ages) {
+                if self.behind() {
+                    inner.held.fetch_or(held, Relaxed);
+                } else {
+                    repeated = (!held).then_some(captured);
+                    self.submit(pixel_buffer.0, Some((epoch, captured)));
+                }
+            }
             // One line every ten seconds while someone watches, never per frame.
             if let Some(line) = report.poll(Instant::now(), &inner.sent) {
                 println!("{line}");
             }
         }
-    }
-}
-
-/// The keepalive loop's hands on the encoder (see `refine::apply_step`): `pixel_buffer` is the
-/// last captured frame and `epoch` ends a repeat of an earlier run.
-struct Repeat<'a> {
-    pipeline: &'a Pipeline,
-    pixel_buffer: CVPixelBufferRef,
-    epoch: u64,
-}
-
-impl Encoding for Repeat<'_> {
-    fn set_bitrate(&mut self, bps: u32) {
-        self.pipeline.set_encoder_bitrate(bps);
-    }
-    fn request_keyframe(&mut self) {
-        self.pipeline.request_keyframe();
-    }
-    fn resubmit(&mut self) {
-        self.pipeline.submit(self.pixel_buffer, Some(self.epoch));
     }
 }

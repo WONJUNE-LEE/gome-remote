@@ -138,7 +138,7 @@ npm run build     # vite build
   gateway; tailnet address ranges at both edges and the offer candidate filter; the
   settings and token file ownership rules; the input message limits (512 bytes, 8 KiB for
   text), the key table, double-click counting, the typed-text chunking; bitrate following the
-  estimate down to the 2 Mbps floor; the static-screen repeat and sharper-refresh timing; the black-frame
+  estimate down to the 2 Mbps floor; the static-screen repeat and sharpening timing; the black-frame
   detector; status enumerations; one session with takeover, which tells the old page
   (`{"type":"replaced"}`) before it closes the peer; the 3 s silence release of held keys
   (2999 ms nothing, 3000 ms once, again after packets resume) and the 10 s idle rule; the log
@@ -319,6 +319,17 @@ How to run them:
     longest gap of 167 ms and no freezes. The same build without the limit had a 63 ms
     median. The margin to the 200 ms S4 median is small.
   - Still open: S3 without the limit on the final build, and the owner's own clients (V2, V3).
+- Agent speed, 2026-12-23 (agent 0.2.2 against 0.2.1). `agent/mac/examples/stream_bench.rs` puts a
+  synthetic screen in ScreenCaptureKit's place and `scripts/stream-bench.mjs` receives it, so
+  neither the Screen Recording permission nor any input is involved. Real Mac, real Wi-Fi path,
+  2130x1198, headless Chrome with a software decoder, two runs of 27 s each, old and new in turn.
+  From the capture to the frame's place on the screen, median (both runs):
+  all frames 98 and 143 ms before, 34 and 28 ms after; typing 67 and 120, then 30 and 26;
+  first frame after a still screen 195 and 174, then 113 and 140; window switch 380 and 189,
+  then 129 and 172. Estimates under 2 Mbit/s: 5 and 4 before, none after. Still pictures are
+  equally sharp (within 0.1 dB). With the path limited to 8 Mbit/s 13 % of the typed characters were shown
+  before and all of them after. WebKit on the Mac held each frame 85 ms before and 6 ms after.
+  Not covered: ScreenCaptureKit itself, the desktop apps, and input.
 - Agent V2 (Windows app) and Agent V3 (Mac app). (Both against S1 and S5.)
 - Agent V4. Agent states: lock screen (unlocking through the agent, P1), display sleep, takeover, agent restart, nothing left
   pressed after a session, missing permission. Run 2026-10-16 against the operational install

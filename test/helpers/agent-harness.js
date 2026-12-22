@@ -129,6 +129,8 @@ export async function agentHarness({
   peerConnection = true,
   gathering = "immediate", // "immediate" | "never"
   frameCallbacks = true,
+  // The browser has `pointerrawupdate` (Chromium).
+  rawUpdates = false,
 } = {}) {
   const peers = [];
   const nodes = [];
@@ -213,6 +215,7 @@ export async function agentHarness({
   const document = {
     createElement(tag) {
       const node = new FakeNode(tag);
+      if (rawUpdates) node.onpointerrawupdate = null;
       nodes.push(node);
       return node;
     },

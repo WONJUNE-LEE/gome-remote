@@ -91,6 +91,16 @@ fn describe(error: *mut NSError) -> String {
     }
 }
 
+/// A running source of frames. The agent's is ScreenCaptureKit (`Capture`); `examples/stream_bench.rs`
+/// plugs in a synthetic screen, which needs no permission.
+pub trait Stream: Send + Sync {
+    /// Changes the size and rate of the running stream.
+    fn update(&self, cfg: &CaptureConfig) -> Result<(), String>;
+    fn stop(self: Box<Self>);
+}
+
+pub type StartFn = Arc<dyn Fn(CaptureConfig, FrameFn, StopFn) -> Result<Box<dyn Stream>, String> + Send + Sync>;
+
 /// A running capture. Dropping it without `stop` leaves the stream running.
 pub struct Capture {
     stream: Retained<SCStream>,
@@ -134,7 +144,7 @@ fn describe_configuration(conf: &SCStreamConfiguration) -> String {
 
 /// Starts capturing the main display. Blocks until ScreenCaptureKit answers (20 s at most).
 /// The error text is what ScreenCaptureKit said, for the log only.
-pub fn start(cfg: CaptureConfig, on_frame: FrameFn, on_stop: StopFn) -> Result<Capture, String> {
+pub fn start(cfg: CaptureConfig, on_frame: FrameFn, on_stop: StopFn) -> Result<Box<dyn Stream>, String> {
     let (tx, rx) = channel::<Result<SendBox<Retained<SCShareableContent>>, String>>();
     let handler = RcBlock::new(move |content: *mut SCShareableContent, error: *mut NSError| {
         if content.is_null() {
@@ -182,7 +192,7 @@ pub fn start(cfg: CaptureConfig, on_frame: FrameFn, on_stop: StopFn) -> Result<C
             let _ = started_tx.send(if error.is_null() { Ok(()) } else { Err(describe(error)) });
         });
         stream.startCaptureWithCompletionHandler(Some(&started));
-        let capture = Capture { stream, _output: output, _queue: queue, display_is_main };
+        let capture = Box::new(Capture { stream, _output: output, _queue: queue, display_is_main });
         match started_rx.recv_timeout(Duration::from_secs(20)) {
             Ok(Ok(())) => {}
             Ok(Err(e)) => {
@@ -200,9 +210,8 @@ pub fn start(cfg: CaptureConfig, on_frame: FrameFn, on_stop: StopFn) -> Result<C
     }
 }
 
-impl Capture {
-    /// Changes the size and rate of the running stream.
-    pub fn update(&self, cfg: &CaptureConfig) -> Result<(), String> {
+impl Stream for Capture {
+    fn update(&self, cfg: &CaptureConfig) -> Result<(), String> {
         let (tx, rx) = channel::<Result<(), String>>();
         let done = RcBlock::new(move |error: *mut NSError| {
             let _ = tx.send(if error.is_null() { Ok(()) } else { Err(describe(error)) });
@@ -211,7 +220,7 @@ impl Capture {
         rx.recv_timeout(Duration::from_secs(5)).map_err(|e| format!("updateConfiguration: {e}"))?
     }
 
-    pub fn stop(self) {
+    fn stop(self: Box<Self>) {
         let (tx, rx) = channel::<()>();
         let done = RcBlock::new(move |_error: *mut NSError| {
             let _ = tx.send(());

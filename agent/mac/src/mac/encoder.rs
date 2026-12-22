@@ -8,7 +8,7 @@ use crate::log_limit::LogLimiter;
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 pub type FrameSink = Arc<dyn Fn(EncodedFrame) + Send + Sync>;
 
@@ -17,14 +17,12 @@ pub struct Config {
     pub height: i32,
     pub fps: i32,
     pub bitrate_bps: i32,
-    pub key_interval: Duration,
 }
 
 pub struct Encoder {
     session: VTSession,
     cfg: Config,
     start: Instant,
-    last_key: Instant,
     refcon: *mut FrameSink,
     force_key: AtomicBool,
     /// OSStatus of setting `MAX_ALLOWED_FRAME_QP` (0: accepted).
@@ -38,10 +36,11 @@ struct Submitted {
     at: Instant,
 }
 
-/// Highest quantizer the encoder may use (H.264, 0 to 51; lower is sharper). The cap had no
-/// measured effect at normal content (the encoder already stays below QP 30 there); it is kept
-/// as a guard against the low-latency rate control going soft on content it quantizes harder.
-const MAX_ALLOWED_FRAME_QP: i32 = 30;
+/// Highest quantizer the encoder may use (H.264, 0 to 51; lower is sharper). An encoder that may
+/// not go coarser drops frames instead: with a cap of 30 a scroll at 4 to 10 Mbit/s lost half of
+/// its frames and more, with 42 none at 2128x1198. What moves is softer then; the repeats of a
+/// still screen (`keepalive`) sharpen it at once.
+const MAX_ALLOWED_FRAME_QP: i32 = 42;
 const FOURCC_AVC1: u32 = 0x61766331;
 /// `VTEncodeInfoFlags::kVTEncodeInfo_FrameDropped`: the real-time encoder skipped the frame.
 const ENCODE_INFO_FRAME_DROPPED: u32 = 1 << 1;
@@ -192,7 +191,6 @@ impl Encoder {
                     session,
                     cfg,
                     start: Instant::now(),
-                    last_key: Instant::now() - Duration::from_secs(3600),
                     refcon,
                     force_key: AtomicBool::new(true),
                     max_qp_status,
@@ -247,11 +245,9 @@ impl Encoder {
             );
             set(kVTCompressionPropertyKey_AverageBitRate, cf_i32(cfg.bitrate_bps).0, "AverageBitRate");
             set(kVTCompressionPropertyKey_ExpectedFrameRate, cf_i32(cfg.fps).0, "ExpectedFrameRate");
-            set(
-                kVTCompressionPropertyKey_MaxKeyFrameInterval,
-                cf_i32(cfg.fps * cfg.key_interval.as_secs() as i32).0,
-                "MaxKeyFrameInterval",
-            );
+            // No keyframes on a timer: one is several hundred KB, a hitch in whatever moves. They
+            // come on request (a new viewer, a PLI/FIR, a dropped frame); RTX repairs the rest.
+            set(kVTCompressionPropertyKey_MaxKeyFrameInterval, cf_i32(i32::MAX).0, "MaxKeyFrameInterval");
             if !low_latency {
                 // Both return -12900 under low-latency rate control, so only the classic path sets them.
                 set(kVTCompressionPropertyKey_MaxFrameDelayCount, cf_i32(0).0, "MaxFrameDelayCount");
@@ -261,8 +257,7 @@ impl Encoder {
                     "PrioritizeEncodingSpeedOverQuality",
                 );
             }
-            // A guard against the low-latency rate control going soft on content it quantizes
-            // harder; it had no measured effect at normal content (see `MAX_ALLOWED_FRAME_QP`).
+            // See `MAX_ALLOWED_FRAME_QP`.
             // The key is passed as its string value: the constant exists only from macOS 14, a
             // linked symbol would stop the agent from starting on older systems.
             let key = cf_string("MaxAllowedFrameQP");
@@ -321,10 +316,8 @@ impl Encoder {
     #[allow(clippy::not_unsafe_ptr_arg_deref)] // the caller holds a live buffer from the framework
     pub fn encode(&mut self, pixel_buffer: CVPixelBufferRef) {
         let now = Instant::now();
-        let (was_requested, previous_key) = (self.force_key.swap(false, Relaxed), self.last_key);
-        let force = was_requested || now.duration_since(self.last_key) >= self.cfg.key_interval;
+        let force = self.force_key.swap(false, Relaxed);
         let props = if force {
-            self.last_key = now;
             Some(cf_dict(&[(unsafe { kVTEncodeFrameOptionKey_ForceKeyFrame }, bool_cf(true))]))
         } else {
             None
@@ -348,7 +341,6 @@ impl Encoder {
             drop(unsafe { Box::from_raw(refcon as *mut Submitted) });
             // The keyframe never went out: ask for it again.
             if force {
-                self.last_key = previous_key;
                 self.force_key.store(true, Relaxed);
             }
         }

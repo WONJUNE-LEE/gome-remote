@@ -203,6 +203,9 @@ impl FrameTarget for SessionTarget {
     fn send_frame(&self, frame: EncodedFrame) -> bool {
         self.peer.send_frame(frame)
     }
+    fn behind(&self) -> bool {
+        self.peer.behind()
+    }
     fn stream_stopped(&self) {
         // Called on ScreenCaptureKit's delegate thread: the restart gets a thread of its own.
         match self.hooks.upgrade() {

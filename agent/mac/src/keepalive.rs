@@ -6,6 +6,12 @@
 use std::time::Duration;
 
 pub const KEEPALIVE: Duration = Duration::from_millis(100);
+/// A picture that has just come to rest is repeated this soon: once in any case, because a lost
+/// packet is only missed when the next one arrives, and then while the repeats still sharpen it
+/// (the encoder spends bytes on them). No longer than that: a repeat right in front of a new
+/// picture makes the browser show that one a refresh later.
+pub const SETTLING: Duration = Duration::from_millis(33);
+pub const SETTLED_BYTES: usize = 4_000;
 /// A requested keyframe (new viewer, PLI/FIR) waits at most this long for a real frame
 /// before the last one is re-encoded as a keyframe.
 pub const KEYFRAME_WAIT: Duration = Duration::from_millis(40);
@@ -16,11 +22,16 @@ pub struct Ages {
     /// Since the last time anything (captured or repeated) went to the encoder.
     pub since_submit: Duration,
     pub keyframe_pending: bool,
+    /// The last captured frame was already repeated.
+    pub repeated: bool,
+    /// The size of the last frame that left the encoder.
+    pub last_bytes: usize,
 }
 
 pub fn should_resubmit(ages: &Ages) -> bool {
     let age = ages.since_capture.min(ages.since_submit);
-    (ages.keyframe_pending && age > KEYFRAME_WAIT) || age > KEEPALIVE
+    let repeat = if !ages.repeated || ages.last_bytes >= SETTLED_BYTES { SETTLING } else { KEEPALIVE };
+    (ages.keyframe_pending && age > KEYFRAME_WAIT) || age > repeat
 }
 
 #[cfg(test)]
@@ -32,6 +43,8 @@ mod tests {
             since_capture: Duration::from_millis(capture_ms),
             since_submit: Duration::from_millis(submit_ms),
             keyframe_pending: key,
+            repeated: true,
+            last_bytes: 0,
         }
     }
 
@@ -47,6 +60,17 @@ mod tests {
         assert!(should_resubmit(&ages(101, 101, false)));
         // Just repeated: wait another interval even though the capture is old.
         assert!(!should_resubmit(&ages(900, 5, false)));
+    }
+
+    #[test]
+    fn a_change_is_repeated_once_quickly_and_then_as_long_as_that_sharpens_it() {
+        let fresh = |ms| Ages { repeated: false, ..ages(ms, ms, false) };
+        assert!(!should_resubmit(&fresh(33)));
+        assert!(should_resubmit(&fresh(34)));
+        assert!(!should_resubmit(&ages(68, 34, false)), "nothing left to sharpen");
+        let coarse = |ms| Ages { last_bytes: SETTLED_BYTES, ..ages(ms, 34, false) };
+        assert!(should_resubmit(&coarse(68)));
+        assert!(should_resubmit(&coarse(2000)), "a low rate takes its time");
     }
 
     #[test]

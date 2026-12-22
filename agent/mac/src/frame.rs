@@ -5,6 +5,11 @@ use std::time::Instant;
 pub trait FrameTarget: Send + Sync {
     /// False when the target is gone and wants no more frames.
     fn send_frame(&self, frame: EncodedFrame) -> bool;
+    /// More is waiting to go out than the next frame should stand behind: it is better held back
+    /// and the picture of the moment encoded once there is room (`PeerHandle::behind`).
+    fn behind(&self) -> bool {
+        false
+    }
     /// The system stopped the capture stream under this target: no more frames will come until
     /// the capture is started again. The session restarts it, or ends when it cannot (the page
     /// then shows its ended card); a target with no session behind it just ends.

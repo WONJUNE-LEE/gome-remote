@@ -2,7 +2,7 @@
 //! `input` data channel. Ported from the spike's `peer.rs`; the pacer, the click trace
 //! and the shared statistics are gone, and these are new: tailnet-only candidates and
 //! source addresses, bandwidth estimation, a 10 s idle close, and the release hook.
-use crate::bitrate::estimator_restart;
+use crate::bitrate::{PathRate, Verdict};
 use crate::frame::{EncodedFrame, FrameTarget};
 use crate::http::SessionFailure;
 use crate::log_limit::LogLimiter;
@@ -12,24 +12,33 @@ use crate::tailnet::{filter_offer_candidates, is_tailnet_ip};
 use anyhow::{anyhow, Result};
 use std::net::{IpAddr, SocketAddr, UdpSocket};
 use std::sync::atomic::{
-    AtomicBool,
+    AtomicBool, AtomicU64,
     Ordering::{Acquire, Relaxed, Release},
 };
 use std::sync::mpsc::{sync_channel, Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use str0m::bwe::{Bitrate, BweKind};
+use str0m::bwe::Bitrate;
 use str0m::change::SdpOffer;
 use str0m::channel::ChannelId;
 use str0m::media::{Frequency, MediaTime, Mid};
 use str0m::net::{Protocol, Receive};
-use str0m::rtp::AbsCaptureTime;
+use str0m::rtp::{AbsCaptureTime, Extension};
 use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc, RtcConfig};
 
 /// Nothing received from the peer for this long closes the session (spec D5).
 pub const IDLE_LIMIT: Duration = Duration::from_secs(10);
 /// UDP send/receive buffers. The macOS defaults (9 KiB / 768 KiB) lost packets at 4K.
 pub const SOCKET_BUFFER: usize = 4 << 20;
+/// How far behind the pacer may be when the next frame is encoded. A frame up to 63 KB leaves at
+/// once (str0m's burst), which at 25 Mbit/s is this long. The first frames of a scroll are several
+/// times larger; queued one behind the other they made everything after them 250 ms late for half
+/// a second.
+const BEHIND: Duration = Duration::from_millis(20);
+/// How often the bandwidth estimate is looked at. It is read from the statistics because that is
+/// the value the pacer works with; `EgressBitrateEstimate` reports an average over three seconds,
+/// so a collapse was noticed long after it had slowed everything down.
+const ESTIMATE_EVERY: Duration = Duration::from_millis(100);
 /// RTX history in packets (the spike's value).
 pub const RTX_PACKETS: usize = 4000;
 
@@ -50,7 +59,7 @@ pub fn idle_expired(limit: Duration, last_rx: Instant, now: Instant) -> bool {
 pub trait PeerHooks: Send + Sync + 'static {
     /// A new viewer or a PLI/FIR: the next encoded frame should be a keyframe.
     fn request_keyframe(&self);
-    /// The sender-side bandwidth estimate in bits per second.
+    /// What the path is believed to carry, in bits per second.
     fn estimate(&self, bps: u64);
     /// One data channel message from the page.
     fn input(&self, data: &[u8]);
@@ -70,7 +79,7 @@ pub trait PeerHooks: Send + Sync + 'static {
 #[derive(Clone)]
 pub struct PeerParams {
     pub bind_ip: IpAddr,
-    /// The estimator's starting point and the ceiling it probes towards.
+    /// The estimator's starting point and the encoder's ceiling.
     pub initial_bitrate: u32,
     pub desired_bitrate: u32,
 }
@@ -88,7 +97,31 @@ pub struct PeerHandle {
     /// Set (before `alive` is cleared) when a newer session took this one's place: the
     /// peer thread then tells the page before it goes (`NOTICE_REPLACED`).
     replaced: Arc<AtomicBool>,
+    backlog: Backlog,
 }
+
+/// When the pacer will have sent what it holds, in microseconds after `base` (written by the peer
+/// thread, read by the capture's).
+#[derive(Clone)]
+struct Backlog {
+    base: Instant,
+    clear_at: Arc<AtomicU64>,
+}
+impl Default for Backlog {
+    fn default() -> Self {
+        Backlog { base: Instant::now(), clear_at: Arc::default() }
+    }
+}
+impl Backlog {
+    fn clear_at(&self, at: Instant) {
+        self.clear_at.store(at.saturating_duration_since(self.base).as_micros() as u64, Relaxed);
+    }
+    fn longer_than(&self, limit: Duration, now: Instant) -> bool {
+        let clear_at = self.base + Duration::from_micros(self.clear_at.load(Relaxed));
+        clear_at.saturating_duration_since(now) > limit
+    }
+}
+
 impl PeerHandle {
     pub fn is_alive(&self) -> bool {
         self.alive.load(Relaxed)
@@ -126,6 +159,9 @@ impl FrameTarget for PeerHandle {
                 }
                 Err(TrySendError::Disconnected(_)) => false,
             }
+    }
+    fn behind(&self) -> bool {
+        self.backlog.longer_than(BEHIND, Instant::now())
     }
     fn stream_stopped(&self) {
         self.close();
@@ -215,18 +251,19 @@ fn set_socket_buffers(socket: &UdpSocket, bytes: usize) {
     }
 }
 
-/// The agent's side of a connection before any negotiation: H.264 only, RTX history, and
-/// the bandwidth estimator started and capped as the session asks.
+/// The agent's side of a connection before any negotiation: H.264 only, RTX history, the
+/// playout delay (not among str0m's standard extensions: unregistered, it is left out of the
+/// answer without a word and the browser holds every frame 25 to 90 ms), and the bandwidth estimator
+/// started as the session asks.
 fn new_rtc(params: &PeerParams) -> Rtc {
-    let mut rtc = RtcConfig::new()
+    RtcConfig::new()
         .clear_codecs()
         .enable_h264(true)
         .set_send_buffer_video(RTX_PACKETS)
+        .set_extension(5, Extension::PlayoutDelay)
         .enable_bwe(Some(Bitrate::bps(params.initial_bitrate as u64)))
-        .set_stats_interval(Some(Duration::from_secs(1)))
-        .build(Instant::now());
-    rtc.bwe().set_desired_bitrate(Bitrate::bps(params.desired_bitrate as u64));
-    rtc
+        .set_stats_interval(Some(ESTIMATE_EVERY))
+        .build(Instant::now())
 }
 
 /// Handles an SDP offer: returns the answer and a handle to feed frames and close the peer.
@@ -237,6 +274,8 @@ pub fn accept(
 ) -> std::result::Result<(String, PeerHandle), SessionFailure> {
     let offer = prepare_offer(offer_sdp).map_err(|e| SessionFailure::BadOffer(format!("{e:#}")))?;
     let mut rtc = new_rtc(&params);
+    let path = PathRate::new(params.initial_bitrate, params.desired_bitrate);
+    rtc.desire(path.desired());
 
     // The media socket is bound to the tailnet address, which is also the only host candidate.
     let socket = UdpSocket::bind(SocketAddr::new(params.bind_ip, 0))?;
@@ -270,12 +309,14 @@ pub fn accept(
     }
     let repair = Arc::new(AtomicBool::new(false));
     let replaced = Arc::new(AtomicBool::new(false));
+    let backlog = Backlog::default();
     let handle = PeerHandle {
         alive: alive.clone(),
         frames: tx,
         texts: text_tx,
         repair: repair.clone(),
         replaced: replaced.clone(),
+        backlog: backlog.clone(),
     };
     let thread_alive = alive.clone();
     let thread_replaced = replaced;
@@ -283,7 +324,8 @@ pub fn accept(
         // The guard runs `closed` on every way out, a panic included, exactly once.
         let _released = ReleaseOnDrop { alive: thread_alive.clone(), hooks: hooks.clone() };
         let signals = Signals::production(&thread_alive, &repair, &thread_replaced);
-        if let Err(e) = run(rtc, socket, local, rx, text_rx, signals, hooks.as_ref()) {
+        let sending = Sending { path, backlog };
+        if let Err(e) = run(rtc, sending, socket, local, rx, text_rx, signals, hooks.as_ref()) {
             eprintln!("[peer] ended with error: {e:?}");
         }
     });
@@ -324,27 +366,37 @@ impl<'a> Signals<'a> {
     }
 }
 
-/// The one thing `handle_estimate` asks of the session's bandwidth estimator, so a test can see
-/// that it was asked. str0m's `reset` keeps the desired bitrate set at the start (`Bwe` holds it
-/// outside the estimator state that is replaced), so a restart needs nothing else.
+/// What `handle_estimate` asks of the session's bandwidth estimator, so a test can see that it
+/// was asked. str0m's `reset` keeps the desired bitrate (`Bwe` holds it outside the estimator
+/// state that is replaced).
 trait Estimator {
     /// Discard the estimator state and start estimating again from `bps`.
     fn restart(&mut self, bps: u32);
+    fn desire(&mut self, bps: u32);
 }
 
 impl Estimator for Rtc {
     fn restart(&mut self, bps: u32) {
         self.bwe().reset(Bitrate::bps(bps as u64));
     }
+    fn desire(&mut self, bps: u32) {
+        self.bwe().set_desired_bitrate(Bitrate::bps(bps as u64));
+    }
 }
 
-/// A new sender-side estimate: it steers the encoder, and one under the encoder's floor is
-/// not believed (see `estimator_restart`): str0m's estimator starts over at the floor.
-fn handle_estimate(estimator: &mut impl Estimator, hooks: &dyn PeerHooks, restart_log: &mut LogLimiter, bps: u64) {
-    hooks.estimate(bps);
-    if let Some(restart) = estimator_restart(bps) {
-        estimator.restart(restart);
-        let note = format!("[peer] bandwidth estimate {bps} bps restarted at {restart}");
+/// Carries out what `PathRate` made of the estimate `bps`.
+fn handle_estimate(
+    estimator: &mut impl Estimator,
+    hooks: &dyn PeerHooks,
+    verdict: Verdict,
+    restart_log: &mut LogLimiter,
+    bps: u64,
+) {
+    hooks.estimate(verdict.bps as u64);
+    estimator.desire(verdict.desired);
+    if verdict.restart {
+        estimator.restart(verdict.bps);
+        let note = format!("[peer] bandwidth estimate {bps} bps restarted at {}", verdict.bps);
         if let Some(line) = restart_log.line(Instant::now(), &note) {
             println!("{line}");
         }
@@ -389,8 +441,16 @@ fn send_to_page(rtc: &mut Rtc, channel: Option<ChannelId>, text: &str, write_log
     }
 }
 
+/// What the peer thread knows about the way out.
+struct Sending {
+    path: PathRate,
+    backlog: Backlog,
+}
+
+#[allow(clippy::too_many_arguments)]
 fn run(
     mut rtc: Rtc,
+    mut sending: Sending,
     socket: UdpSocket,
     local: SocketAddr,
     rx: Receiver<Msg>,
@@ -447,8 +507,12 @@ fn run(
                         }
                     }
                     Event::KeyframeRequest(_) => hooks.request_keyframe(),
-                    Event::EgressBitrateEstimate(BweKind::Twcc { estimate, .. }) => {
-                        handle_estimate(&mut rtc, hooks, &mut restart_log, estimate.as_u64());
+                    Event::PeerStats(stats) => {
+                        if let Some(estimate) = stats.bwe_tx.filter(|_| connected) {
+                            let (bps, loss) = (estimate.as_u64(), stats.egress_loss_fraction.unwrap_or(0.0));
+                            let verdict = sending.path.judge(Instant::now(), bps, loss);
+                            handle_estimate(&mut rtc, hooks, verdict, &mut restart_log, bps);
+                        }
                     }
                     Event::ChannelOpen(id, _) => {
                         channel = Some(id);
@@ -492,6 +556,7 @@ fn run(
                 let Some(pt) = payload_type else { continue };
                 let rtp = (frame.submitted.duration_since(epoch).as_micros() as u64) * 90 / 1000;
                 let key = frame.key;
+                sending.backlog.clear_at(sending.path.sent(Instant::now(), frame.data.len()));
                 if let Some(writer) = rtc.writer(m) {
                     let capture = std::time::SystemTime::now() - frame.submitted.elapsed();
                     let writer = writer
@@ -530,6 +595,7 @@ pub(crate) mod tests {
                 texts: sync_channel(CONTROL_CAPACITY).0,
                 repair: Arc::default(),
                 replaced: Arc::default(),
+                backlog: Backlog::default(),
             }
         }
         /// Like `detached`, but the queue's other end is returned so a test can look into it.
@@ -546,6 +612,7 @@ pub(crate) mod tests {
                     texts,
                     repair: Arc::default(),
                     replaced: Arc::default(),
+                    backlog: Backlog::default(),
                 },
                 rx,
                 text_rx,
@@ -609,7 +676,11 @@ pub(crate) mod tests {
     /// An offer like a browser's: a receive-only H.264 video, built by a second str0m.
     fn browser_like_offer(extra_candidate_lines: &str) -> String {
         use str0m::media::{Direction, MediaKind};
-        let mut client = RtcConfig::new().clear_codecs().enable_h264(true).build(Instant::now());
+        let mut client = RtcConfig::new()
+            .clear_codecs()
+            .enable_h264(true)
+            .set_extension(5, Extension::PlayoutDelay)
+            .build(Instant::now());
         let mut api = client.sdp_api();
         api.add_media(MediaKind::Video, Direction::RecvOnly, None, None, None);
         let (offer, _pending) = api.apply().expect("an offer");
@@ -628,6 +699,7 @@ pub(crate) mod tests {
         let (answer, handle) = accept(&browser_like_offer(""), params, Arc::new(Quiet)).expect("an answer");
         assert!(answer.contains("H264/90000"), "{answer}");
         assert!(answer.contains("rtx/90000"), "without RTX a lost packet freezes the picture for a second:\n{answer}");
+        assert!(answer.contains("playout-delay"), "without it the browser buffers every frame:\n{answer}");
         assert!(answer.contains("transport-cc"), "bandwidth estimation needs transport-wide feedback:\n{answer}");
         let candidates: Vec<&str> = answer.lines().filter(|l| l.starts_with("a=candidate:")).collect();
         assert_eq!(candidates.len(), 1, "the agent advertises exactly its own host candidate:\n{answer}");
@@ -912,7 +984,10 @@ pub(crate) mod tests {
                 texts,
                 repair: repair.clone(),
                 replaced: replaced.clone(),
+                backlog: Backlog::default(),
             };
+            let path = PathRate::new(params.initial_bitrate, params.desired_bitrate);
+            let sending = Sending { path, backlog: handle.backlog.clone() };
             let hooks = Arc::new(Recorder::default());
             let sender = agent_socket.try_clone().unwrap();
             agent_socket.set_read_timeout(Some(Duration::from_millis(2))).unwrap();
@@ -921,7 +996,7 @@ pub(crate) mod tests {
                 std::thread::spawn(move || {
                     let signals =
                         Signals { alive: &alive, repair: &repair, replaced: &replaced, idle_limit, release_after };
-                    let result = run(agent, sender, local, rx, text_rx, signals, hooks.as_ref());
+                    let result = run(agent, sending, sender, local, rx, text_rx, signals, hooks.as_ref());
                     if let Err(e) = result {
                         eprintln!("[test peer] ended with error: {e:?}");
                     }
@@ -1144,53 +1219,34 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn every_estimate_reaches_the_session_and_one_under_the_floor_also_restarts_the_estimator() {
-        let params = PeerParams {
-            bind_ip: "127.0.0.1".parse().unwrap(),
-            initial_bitrate: 6_000_000,
-            desired_bitrate: 12_000_000,
-        };
-        let mut rtc = new_rtc(&params);
-        let hooks = Recorder::default();
-        let mut log = LogLimiter::default();
-        for bps in [4_500_000, 66_000, 10_000, 3_000_000] {
-            handle_estimate(&mut rtc, &hooks, &mut log, bps);
+    fn a_verdict_tells_the_encoder_the_rate_and_restarts_the_estimator_only_when_it_says_so() {
+        #[derive(Default)]
+        struct Asked(Vec<(&'static str, u32)>);
+        impl Estimator for Asked {
+            fn restart(&mut self, bps: u32) {
+                self.0.push(("restart", bps));
+            }
+            fn desire(&mut self, bps: u32) {
+                self.0.push(("desire", bps));
+            }
         }
-        assert_eq!(*hooks.estimates.lock().unwrap(), vec![4_500_000, 66_000, 10_000, 3_000_000]);
-        assert!(rtc.is_alive(), "restarting the estimator must leave the connection as it was");
-    }
-
-    #[derive(Default)]
-    struct Restarts(Vec<u32>);
-    impl Estimator for Restarts {
-        fn restart(&mut self, bps: u32) {
-            self.0.push(bps);
-        }
-    }
-
-    fn restarts_for(estimates: &[u64]) -> (Vec<u32>, Vec<u64>) {
-        let mut estimator = Restarts::default();
-        let hooks = Recorder::default();
-        let mut log = LogLimiter::default();
-        for &bps in estimates {
-            handle_estimate(&mut estimator, &hooks, &mut log, bps);
-        }
-        let seen = hooks.estimates.lock().unwrap().clone();
-        (estimator.0, seen)
+        let (mut asked, hooks, mut log) = (Asked::default(), Recorder::default(), LogLimiter::default());
+        let follow = Verdict { bps: 9_000_000, desired: 9_000_000, restart: false };
+        handle_estimate(&mut asked, &hooks, follow, &mut log, 9_000_000);
+        let restart = Verdict { bps: 40_000_000, desired: 0, restart: true };
+        handle_estimate(&mut asked, &hooks, restart, &mut log, 66_000);
+        assert_eq!(asked.0, [("desire", 9_000_000), ("desire", 0), ("restart", 40_000_000)]);
+        assert_eq!(*hooks.estimates.lock().unwrap(), [9_000_000, 40_000_000]);
     }
 
     #[test]
-    fn an_estimate_under_the_floor_restarts_the_estimator_at_the_floor_each_time() {
-        let (restarts, seen) = restarts_for(&[66_000, 10_000]);
-        assert_eq!(restarts, vec![crate::bitrate::FLOOR_BPS; 2], "one restart at the floor per low estimate");
-        assert_eq!(seen, vec![66_000, 10_000], "the encoder still hears every estimate");
-    }
-
-    #[test]
-    fn estimates_at_or_over_the_floor_leave_the_estimator_alone() {
-        let (restarts, seen) = restarts_for(&[4_500_000, 3_000_000]);
-        assert!(restarts.is_empty(), "restarted on a usable estimate: {restarts:?}");
-        assert_eq!(seen, vec![4_500_000, 3_000_000]);
+    fn a_peer_is_behind_while_the_pacer_has_more_than_a_burst_to_send() {
+        let (handle, t) = (PeerHandle::detached(), Instant::now());
+        assert!(!handle.behind(), "nothing was sent yet");
+        handle.backlog.clear_at(t + Duration::from_secs(60));
+        assert!(handle.behind());
+        assert!(!handle.backlog.longer_than(BEHIND, t + Duration::from_secs(60) - BEHIND));
+        assert!(handle.backlog.longer_than(BEHIND, t + Duration::from_secs(59)));
     }
 
     #[test]
