@@ -1,14 +1,16 @@
-// The Windows key in the desktop app (bridge version 7): while a remote session is shown
+// The Windows key in the desktop app: while a remote session is shown
 // and the window has the focus, the app hands the system's keys (the Windows key and what is
 // pressed with it, Alt+Tab, ...) to the page instead of to Windows. Holding Escape gives
 // them back; a click on the remote picture takes them again.
-import { KEY_LOCK_NOTICE, type KeyLockNotice } from "./keyboard-lock";
-
+export const KEY_NOTICE = {
+  taken: "Windows 키가 원격 화면으로 갑니다. Esc를 길게 누르면 풀립니다",
+  released: "Windows 키가 이 PC로 돌아왔습니다. 화면을 클릭하면 다시 갑니다",
+} as const;
 export const RELEASE_HOLD_MS = 1500;
 
 export interface KeyCaptureDeps {
   capture(on: boolean): Promise<boolean>;
-  notify(text: (typeof KEY_LOCK_NOTICE)[KeyLockNotice]): void;
+  notify(text: string): void;
   setTimeout(callback: () => void, ms: number): unknown;
   clearTimeout(id: unknown): void;
 }
@@ -35,7 +37,7 @@ export function createKeyCapture(deps: KeyCaptureDeps) {
       .then((held) => {
         if (!want || !held || notified) return;
         notified = true;
-        deps.notify(KEY_LOCK_NOTICE["key-lock-on"]);
+        deps.notify(KEY_NOTICE.taken);
       })
       .catch(() => {});
   }
@@ -58,7 +60,7 @@ export function createKeyCapture(deps: KeyCaptureDeps) {
       hold = deps.setTimeout(() => {
         released = true;
         apply();
-        deps.notify(KEY_LOCK_NOTICE["key-lock-released"]);
+        deps.notify(KEY_NOTICE.released);
       }, RELEASE_HOLD_MS);
     },
   };

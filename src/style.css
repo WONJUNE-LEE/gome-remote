@@ -240,18 +240,6 @@ svg {
   background: #c42b1c;
   color: #ffffff;
 }
-/* The app before bridge version 7: the OS draws its window buttons over the bar's right end. */
-.wco .topbar {
-  -webkit-app-region: drag;
-  padding-right: calc(
-    100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw) + 6px
-  );
-}
-.wco .topbar button,
-.wco .topbar select,
-.wco .topbar label {
-  -webkit-app-region: no-drag;
-}
 /* The app's native full screen shows only the remote picture; F11 brings the bar back.
    A browser keeps the bar in full screen. */
 .app-mode.viewing.fullscreen .topbar {

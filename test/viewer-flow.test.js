@@ -29,19 +29,15 @@ const response = (status, body) => ({
   },
 });
 
-test("a refused login and everything else map to their own screens; the address button follows the app mode, and the app's own node on a refused login", () => {
-  for (const [appMode, ownNode] of [
-    [false, false],
-    [true, false],
-    [true, true],
-  ]) {
-    assert.deepEqual(plain(errorScreen("forbidden", appMode, ownNode)), {
+test("a refused login and everything else map to their own screens; only the app has an address page", () => {
+  for (const appMode of [false, true]) {
+    assert.deepEqual(plain(errorScreen("forbidden", appMode)), {
       screen: "forbidden",
       title: FORBIDDEN,
-      showAddressButton: ownNode,
+      showAddressButton: appMode,
     });
     for (const kind of ["unreachable", "failed", undefined, "anything"])
-      assert.deepEqual(plain(errorScreen(kind, appMode, ownNode)), {
+      assert.deepEqual(plain(errorScreen(kind, appMode)), {
         screen: "unreachable",
         title: UNREACHABLE,
         showAddressButton: appMode,
@@ -233,7 +229,8 @@ test("a refused login while connecting leaves for the forbidden screen, keeps �
   assert.equal(v.el("state").hidden, false);
   assert.equal(v.el("state-title").textContent, FORBIDDEN);
   assert.equal(v.el("state-actions").hidden, false);
-  assert.equal(v.el("state-address").hidden, true);
+  assert.equal(v.el("state-address").textContent, "Tailscale 계정 바꾸기");
+  assert.equal(v.el("state-address").hidden, false);
 });
 
 for (const appMode of [false, true])
@@ -266,7 +263,7 @@ for (const appMode of [false, true])
       title: FORBIDDEN,
       screen: "state",
       retry: true,
-      address: false,
+      address: appMode,
     });
     answer = () => response(502);
     v.el("menu-refresh").click();

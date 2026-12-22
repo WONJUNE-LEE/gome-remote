@@ -606,46 +606,32 @@ test("lock_change_clears_the_baseline_and_a_locked_paste_resends_unchanged_text"
   assert.equal(r.sent.length, 6);
 });
 
-test("no_local_clipboard_means_no_gate_no_notice_and_no_watch", async () => {
-  // The page does not build the core without a local clipboard; the locator decides.
-  const modules = (version, appMode) => ({
-    "./api": { appMode, clipboardBridge: appMode && version >= 4 },
-  });
-  const clipboard = { readText: async () => "x", writeText: async () => {} };
-  const desktop = (v) => ({
-    bridgeVersion: v,
-    readClipboard: async () => ({ ok: true, text: "x", concealed: false }),
-    writeClipboard: async () => ({ ok: true, concealed: false }),
-  });
-  const load = (v, appMode, withBridge = true) =>
-    loadTs(
-      "clipboard-local.ts",
-      {
-        window: withBridge ? { desktop: desktop(v) } : {},
-        navigator: { clipboard },
-      },
-      modules(v, appMode),
-    );
-  const old = await load(3, true);
-  assert.equal(old.localClipboardFor(), undefined);
-  const noDesktop = await load(0, true, false);
-  assert.equal(noDesktop.localClipboardFor(), undefined);
-  assert.notEqual((await load(4, true)).localClipboardFor(), undefined);
-  assert.notEqual((await load(0, false, false)).localClipboardFor(), undefined);
-  const noApi = await loadTs(
-    "clipboard-local.ts",
-    { window: {}, navigator: {} },
-    modules(0, false),
+test("the app has the bridge's clipboard, a browser its own, and one without it has none", async () => {
+  const clipboard = { readText: async () => "browser" };
+  const desktop = {
+    readClipboard: async () => ({ ok: true, text: "app", concealed: false }),
+  };
+  const local = async (appMode, navigator) =>
+    (
+      await loadTs(
+        "clipboard-local.ts",
+        { window: { desktop }, navigator },
+        { "./api": { appMode } },
+      )
+    ).localClipboardFor();
+  assert.equal((await (await local(true, { clipboard })).read()).text, "app");
+  assert.equal(
+    (await (await local(false, { clipboard })).read()).text,
+    "browser",
   );
-  assert.equal(noApi.localClipboardFor(), undefined);
-  assert.equal(noApi.browserClipboard({}), undefined);
+  assert.equal(await local(false, {}), undefined);
 });
 
 test("the_bridge_and_browser_adapters_map_their_results", async () => {
   const { bridgeClipboard, browserClipboard } = await loadTs(
     "clipboard-local.ts",
     {},
-    { "./api": { appMode: false, clipboardBridge: false } },
+    { "./api": { appMode: false } },
   );
   const calls = [];
   const bridge = bridgeClipboard({

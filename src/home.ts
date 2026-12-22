@@ -1,5 +1,5 @@
 // The first screen: every device as its last picture. A click on the picture connects.
-import { ApiError, api, appMode, bridgeVersion } from "./api";
+import { ApiError, api, appMode } from "./api";
 import { errorScreen } from "./flow";
 import { moreIcon, platformIcon } from "./icons";
 import { el, showScreen } from "./page";
@@ -198,7 +198,7 @@ export function createHome(deps: HomeDeps) {
   // The screens for a failure are decided in flow.ts. "다시 시도" is shown on both: a
   // refused login can be fixed by switching the Tailscale account on this device.
   function showFailure(kind: string | undefined) {
-    const screen = errorScreen(kind, appMode, bridgeVersion >= 6);
+    const screen = errorScreen(kind, appMode);
     showScreen("state");
     el("state-spinner").hidden = true;
     el("state-title").hidden = false;

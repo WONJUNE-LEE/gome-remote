@@ -462,38 +462,29 @@ test("a new session starts with a fresh baseline and pushes nothing", async () =
   assert.deepEqual(clipboards(second), ["같은 글"]);
 });
 
-// Review Focus 4: no local clipboard (an old app, or a browser without the permission API)
-// means no sync, and the keys behave as they did before.
-for (const [name, options] of Object.entries({
-  "an old app (bridge 3)": { appMode: true, bridgeVersion: 3 },
-  "a browser without navigator.clipboard": { appMode: false },
-}))
-  test(`an_old_app_or_browser_without_permission_still_types_and_pastes_as_before: ${name}`, async () => {
-    const { v, client, surface, mouse } = await session(linuxRdp, {
-      ...options,
-      clipboardText: "글",
-    });
-    pastes["Ctrl+V on an RDP target"].press(surface);
-    mouse.onmousedown({ x: 1, y: 1, left: true });
-    assert.deepEqual(
-      client.log.map((e) => e[0]),
-      ["key", "key", "key", "key", "mouse"],
-      "everything goes out at once",
-    );
-    assert.equal(v.clipboard.reads, 0);
-    assert.equal(
-      client.onclipboard,
-      null,
-      "the remote clipboard is not handled",
-    );
-    assert.deepEqual(clipboards(client), []);
-    assert.equal(v.el("notice").hidden, true);
-    // The text dialog still works.
-    v.action("text-input");
-    v.el("remote-text").value = "B";
-    v.el("text-form").onsubmit({ preventDefault() {} });
-    assert.deepEqual(clipboards(client), ["B"]);
+// Review Focus 4: no local clipboard means no sync, and the keys still go out.
+test("a browser without navigator.clipboard still types and pastes", async () => {
+  const { v, client, surface, mouse } = await session(linuxRdp, {
+    appMode: false,
+    clipboardText: "글",
   });
+  pastes["Ctrl+V on an RDP target"].press(surface);
+  mouse.onmousedown({ x: 1, y: 1, left: true });
+  assert.deepEqual(
+    client.log.map((e) => e[0]),
+    ["key", "key", "key", "key", "mouse"],
+    "everything goes out at once",
+  );
+  assert.equal(v.clipboard.reads, 0);
+  assert.equal(client.onclipboard, null, "the remote clipboard is not handled");
+  assert.deepEqual(clipboards(client), []);
+  assert.equal(v.el("notice").hidden, true);
+  // The text dialog still works.
+  v.el("text-input").click();
+  v.el("remote-text").value = "B";
+  v.el("text-form").onsubmit({ preventDefault() {} });
+  assert.deepEqual(clipboards(client), ["B"]);
+});
 
 test("a mouse press and release made on one reused state object while a paste is pending both reach the remote", async () => {
   const { v, client, surface, mouse } = await session(linuxRdp, {
@@ -573,7 +564,7 @@ test("the #paste-remote button on an RDP session sends Ctrl+V, is disabled befor
   await v.settle();
   assert.equal(v.el("paste-remote").disabled, true, "after the end");
 
-  const old = await session(linuxRdp, { bridgeVersion: 3 });
+  const old = await session(linuxRdp, { appMode: false });
   assert.equal(old.v.el("paste-remote").disabled, true);
   old.v.action("paste-clipboard");
   old.v.el("paste-remote").click();

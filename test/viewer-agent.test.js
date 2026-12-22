@@ -179,23 +179,10 @@ test("the first picture connects: overlay gone, 연결됨, text input and the me
   });
 });
 
-test("a version 3 app is told 'agent'; an older app is told 'rdp' (the same menu); a browser asks nobody", async () => {
-  for (const [bridgeVersion, expected] of [
-    [3, "agent"],
-    [2, "rdp"],
-    [1, "rdp"],
-  ]) {
-    const v = await opened({ bridgeVersion });
-    v.agents[0].deps.onFirstFrame();
-    assert.ok(v.bridgeCalls.viewerState.length > 0);
-    assert.ok(
-      v.bridgeCalls.viewerState.every(
-        (s) => s.protocol === expected || s.protocol === null,
-      ),
-      `bridge ${bridgeVersion}`,
-    );
-    assert.equal(plain(v.bridgeCalls.viewerState.at(-1)).protocol, expected);
-  }
+test("the app is told the protocol; a browser asks nobody", async () => {
+  const v = await opened();
+  v.agents[0].deps.onFirstFrame();
+  assert.equal(plain(v.bridgeCalls.viewerState.at(-1)).protocol, "agent");
   const browser = await opened({ appMode: false });
   browser.agents[0].deps.onFirstFrame();
   assert.deepEqual(browser.bridgeCalls.viewerState, []);
@@ -505,224 +492,14 @@ test("the measurement panel is added to the page only when the address asks for 
   );
 });
 
-// ---- the Windows key lock (Windows app, bridge 4 with keyLockSupported) ----
-
-const WIN_APP = { bridgeVersion: 4, keyLockSupported: true };
-const lockCalls = (v) => [
-  v.bridgeCalls.keyLock.join(","),
-  v.keyboardCalls.lock.length,
-  v.keyboardCalls.unlock,
-];
-const noticeText = (v) =>
-  v.el("notice").hidden ? "" : v.el("notice").textContent;
-const ON_NOTICE = "Windows 키가 Mac으로 갑니다 · Esc를 길게 누르면 풀립니다";
-const RELEASED_NOTICE = "키 잡기를 풀었습니다 · 화면을 클릭하면 다시 잡습니다";
-
-test("the first picture takes HTML full screen and the lock in the focused Windows app, and says so once", async () => {
-  const v = await opened(WIN_APP);
-  assert.deepEqual(
-    lockCalls(v),
-    ["", 0, 0],
-    "no lock before the session is up",
-  );
-  v.agents[0].deps.onFirstFrame();
-  await v.settle();
-  assert.deepEqual(lockCalls(v), ["true", 1, 0]);
-  assert.equal(noticeText(v), ON_NOTICE);
-  assert.equal(v.window.__gomeFsLock, undefined, "no page marker any more");
-});
-
-test("a Guacamole session takes the lock when it connects", async () => {
-  const v = await viewer({
-    appMode: true,
-    ...WIN_APP,
-    targets: [mac, vnc, linux],
-  });
-  v.tiles()[1].click(); // the Mac and its VNC target are one device
-  await v.settle();
-  assert.deepEqual(lockCalls(v), ["", 0, 0]);
-  v.clients[0].onstatechange(3);
-  await v.settle();
-  assert.deepEqual(lockCalls(v), ["true", 1, 0]);
-});
-
-test("a window that is not focused when the picture arrives takes the lock when it gains the focus", async () => {
-  const v = await opened({ ...WIN_APP, windowFocused: false });
-  v.agents[0].deps.onFirstFrame();
-  await v.settle();
-  assert.deepEqual(lockCalls(v), ["", 0, 0]);
-  v.setWindowFocus(true);
-  await v.settle();
-  assert.deepEqual(lockCalls(v), ["true", 1, 0]);
-});
-
-test("window blur releases the lock and focus takes it again", async () => {
-  const v = await opened(WIN_APP);
-  v.agents[0].deps.onFirstFrame();
-  await v.settle();
-  v.setWindowFocus(false);
-  await v.settle();
-  assert.deepEqual(lockCalls(v), ["true,false", 1, 1]);
-  assert.equal(v.window.desktop.keyLockSupported, true);
-  v.setWindowFocus(true);
-  await v.settle();
-  assert.deepEqual(lockCalls(v), ["true,false,true", 2, 1]);
-});
-
-test("every end of the session releases the lock: the connection ending, 연결 끊기", async () => {
-  for (const end of ["ended", "disconnect"]) {
-    const v = await opened(WIN_APP);
-    v.agents[0].deps.onFirstFrame();
-    await v.settle();
-    assert.deepEqual(lockCalls(v), ["true", 1, 0], end);
-    if (end === "ended") v.agents[0].deps.onEnded("disconnected");
-    else v.el("disconnect").click();
-    await v.settle();
-    assert.deepEqual(lockCalls(v), ["true,false", 1, 1], end);
-  }
-});
-
-test("hold-Escape (the full screen ends by itself) releases the lock with a notice; a click on the remote view takes it again", async () => {
-  const v = await opened(WIN_APP);
-  v.agents[0].deps.onFirstFrame();
-  await v.settle();
-  v.setHtmlFullscreen(false); // Chromium's hold-Escape
-  await v.settle();
-  assert.deepEqual(
-    lockCalls(v),
-    ["true", 1, 1],
-    "unlocked, full screen already gone",
-  );
-  assert.equal(noticeText(v), RELEASED_NOTICE);
-  // Nothing re-takes it on its own.
-  v.setWindowFocus(true);
-  v.windowEvent("focus");
-  await v.settle();
-  assert.deepEqual(lockCalls(v), ["true", 1, 1]);
-  v.el("display").dispatchEvent({ type: "mousedown" });
-  await v.settle();
-  assert.deepEqual(lockCalls(v), ["true,true", 2, 1]);
-  assert.equal(
-    noticeText(v),
-    RELEASED_NOTICE,
-    "no second 'on' notice in this session",
-  );
-});
-
-test("the page's own exit is not taken for hold-Escape", async () => {
-  const v = await opened(WIN_APP);
-  v.agents[0].deps.onFirstFrame();
-  await v.settle();
-  v.setWindowFocus(false); // the harness bridge fires fullscreenchange on our exit
-  await v.settle();
-  assert.notEqual(noticeText(v), RELEASED_NOTICE);
-  v.setWindowFocus(true);
-  await v.settle();
-  assert.deepEqual(lockCalls(v), ["true,false,true", 2, 1]);
-});
-
-test("F11 while the lock is held toggles native full screen from the page: once for down, repeat and up, and the Mac never sees it", async () => {
-  const v = await opened(WIN_APP);
-  v.agents[0].deps.onFirstFrame();
-  await v.settle();
-  const down = v.windowKey("keydown");
-  const repeat = v.windowKey("keydown", { repeat: true });
-  const up = v.windowKey("keyup");
-  await v.settle();
-  for (const event of [down, repeat, up]) {
-    assert.equal(event.defaultPrevented, true);
-    assert.equal(event.stopped, true);
-  }
-  assert.deepEqual(
-    v.bridgeCalls.fullscreen,
-    [true],
-    "native toggle, not exitFullscreen",
-  );
-  assert.deepEqual(lockCalls(v), ["true", 1, 0], "the lock is untouched");
-  const other = v.windowKey("keydown", { key: "F1" });
-  assert.equal(other.defaultPrevented, false);
-  assert.deepEqual(v.bridgeCalls.fullscreen, [true]);
-  // Main reports the new native state; the next F11 leaves full screen.
-  v.setNativeFullscreen(true);
-  await v.settle();
-  v.windowKey("keydown");
-  await v.settle();
-  assert.deepEqual(v.bridgeCalls.fullscreen, [true, false]);
-  v.setNativeFullscreen(false);
-  await v.settle();
-  v.windowKey("keydown");
-  await v.settle();
-  assert.deepEqual(v.bridgeCalls.fullscreen, [true, false, true]);
-  assert.deepEqual(lockCalls(v), ["true", 1, 0], "the lock stays untouched");
-});
-
-test("F11 is not the page's business while the lock is not held", async () => {
-  const v = await opened({ ...WIN_APP, windowFocused: false });
-  v.agents[0].deps.onFirstFrame(); // connected, window unfocused: no lock
-  await v.settle();
-  const event = v.windowKey("keydown");
-  assert.equal(event.defaultPrevented, false);
-  assert.deepEqual(v.bridgeCalls.fullscreen, []);
-});
-
-test("a refused or missing lock leaves the session as it was, silently, and gives full screen back", async () => {
-  for (const [options, reason] of [
-    [{ keyboardLock: "refused" }, "key-lock-refused"],
-    [{ keyboardLock: "absent" }, "key-lock-refused"],
-    [{ keyLockAnswer: "refused" }, "html-full-screen-refused"],
-  ]) {
-    const v = await opened({ ...WIN_APP, ...options });
-    v.agents[0].deps.onFirstFrame();
-    await v.settle();
-    const name = JSON.stringify(options);
-    assert.equal(v.el("viewer-error").open, false, name);
-    assert.equal(noticeText(v), "", name);
-    assert.deepEqual(v.warnings, [[`key lock: ${reason}`]], name);
-    const event = v.windowKey("keydown");
-    assert.equal(event.defaultPrevented, false, name);
-    // It left HTML full screen at once (a second bridge call, false) unless it never got in.
-    const calls = v.bridgeCalls.keyLock;
-    assert.equal(calls[0], true, name);
-    if (options.keyLockAnswer !== "refused")
-      assert.equal(calls[1], false, name);
-  }
-});
-
-test("a lock that never resolves is given up after 2 s", async () => {
-  const v = await opened({ ...WIN_APP, keyboardLock: "hang" });
-  v.agents[0].deps.onFirstFrame();
-  await v.settle();
-  v.advance(2000);
-  await v.settle();
-  assert.deepEqual(v.bridgeCalls.keyLock, [true, false]);
-  assert.equal(noticeText(v), "");
-  assert.equal(v.el("viewer-error").open, false);
-  assert.deepEqual(v.warnings, [["key lock: key-lock-timeout"]]);
-});
-
-test("a Mac or Linux app (keyLockSupported false), bridge 3 and a browser never lock, and F11 stays main's", async () => {
-  for (const options of [
-    { appMode: true, bridgeVersion: 4, keyLockSupported: false },
-    { appMode: true, bridgeVersion: 3 },
-    { appMode: false },
-  ]) {
-    const v = await viewer({ targets: [mac, vnc, linux], ...options });
-    v.tiles()[0].click();
-    await v.settle();
-    v.agents[0].deps.onFirstFrame();
-    await v.settle();
-    v.setWindowFocus(false);
-    v.setWindowFocus(true);
-    v.el("display").dispatchEvent({ type: "mousedown" });
-    await v.settle();
-    const name = JSON.stringify(options);
-    assert.deepEqual(lockCalls(v), ["", 0, 0], name);
-    assert.equal(noticeText(v), "", name);
-    if (options.appMode) {
-      const event = v.windowKey("keydown");
-      assert.equal(event.defaultPrevented, false, name);
-      assert.deepEqual(v.bridgeCalls.fullscreen, [], name);
-    }
+test("F11 belongs to the app; in a browser the page takes it before the Mac can", async () => {
+  const app = await opened();
+  assert.equal(app.windowKey("keydown").defaultPrevented, false);
+  assert.deepEqual(app.bridgeCalls.fullscreen, []);
+  const browser = await opened({ appMode: false });
+  for (const type of ["keydown", "keyup"]) {
+    const event = browser.windowKey(type, { repeat: true });
+    assert.deepEqual([event.defaultPrevented, event.stopped], [true, true]);
   }
 });
 
@@ -968,8 +745,8 @@ test("an old agent session works exactly as before: Cmd+V reaches the channel an
   assert.equal(keysOf(channel).length - before, 4);
 });
 
-test("an old app (bridge 3) creates no sync and sends no watch", async () => {
-  const { v, channel, surface } = await syncing({ bridgeVersion: 3 });
+test("a browser without a clipboard creates no sync and sends no watch", async () => {
+  const { v, channel, surface } = await syncing({ appMode: false });
   cmdV(surface);
   v.setWindowFocus(false);
   v.setWindowFocus(true);
@@ -1195,8 +972,8 @@ test("the #paste-remote button is disabled until the first frame, does the same 
   );
 });
 
-test("with no local clipboard (bridge 3) the button stays disabled and the action does nothing", async () => {
-  const { v, channel } = await syncing({ bridgeVersion: 3 });
+test("with no local clipboard the button stays disabled and the action does nothing", async () => {
+  const { v, channel } = await syncing({ appMode: false });
   assert.equal(v.el("paste-remote").disabled, true);
   const before = channel.messages().length;
   v.action("paste-clipboard");

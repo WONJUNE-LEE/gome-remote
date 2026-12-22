@@ -1,7 +1,6 @@
-// The local clipboard the page syncs with: the desktop app's bridge (version 4 or later),
-// or navigator.clipboard in an ordinary browser. Inside the app with an older bridge there
-// is no local clipboard at all, and the page never falls back to the browser API there.
-import { appMode, clipboardBridge } from "./api";
+// The local clipboard the page syncs with: the desktop app's bridge, or navigator.clipboard
+// in an ordinary browser. The page never falls back to the browser API inside the app.
+import { appMode } from "./api";
 import type { LocalClipboard } from "./clipboard-sync";
 
 interface BridgeClipboard {
@@ -65,15 +64,7 @@ export function browserClipboard(
 }
 
 export function localClipboardFor(): LocalClipboard | undefined {
-  if (appMode) {
-    const desktop = window.desktop;
-    if (!clipboardBridge || !desktop?.readClipboard || !desktop.writeClipboard)
-      return undefined;
-    return bridgeClipboard({
-      readClipboard: () => desktop.readClipboard!(),
-      writeClipboard: (text, opts) => desktop.writeClipboard!(text, opts),
-    });
-  }
+  if (appMode) return bridgeClipboard(window.desktop!);
   return typeof navigator === "undefined"
     ? undefined
     : browserClipboard(navigator);

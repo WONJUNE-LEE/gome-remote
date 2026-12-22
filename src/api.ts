@@ -1,6 +1,7 @@
 // The page is served by the gateway, so every request is same-origin. Tailscale Serve
 // adds the caller's identity; the page sends no token and no credentials of its own.
-export const REQUIRED_BRIDGE_VERSION = 1;
+// The first app with its own Tailscale node. An older one is treated as a browser.
+export const REQUIRED_BRIDGE_VERSION = 6;
 export const FORBIDDEN_TEXT = "이 기기의 Tailscale 계정으로는 쓸 수 없습니다";
 export const UNREACHABLE_TEXT = "서버에 연결할 수 없습니다";
 
@@ -24,24 +25,10 @@ export class ApiError extends Error {
   }
 }
 
-// Bridge version 1 or later means the page runs inside the desktop app. Anything else,
-// including an older app without a version, is treated as an ordinary browser.
-export const bridgeVersion = window.desktop?.bridgeVersion ?? 0;
-export const appMode = bridgeVersion >= REQUIRED_BRIDGE_VERSION;
-// Bridge version 4 adds readClipboard and writeClipboard. An app with a lower bridge gets
-// no clipboard sync, and the page never falls back to navigator.clipboard inside the app.
-export const clipboardBridge = appMode && bridgeVersion >= 4;
-// An app with bridge version 1 rejects the "auto" resolution in viewerState, so only
-// browsers and newer apps may offer it.
-export const autoResolution = !appMode || window.desktop!.bridgeVersion! >= 2;
-// Bridge version 3 knows the protocol "agent" in viewerState. An older app rejects it, and
-// the menu behaves as for RDP (the resolution can be changed), so it is told "rdp".
-const bridgeKnowsAgent = (window.desktop?.bridgeVersion ?? 0) >= 3;
-export function forBridge(state: ViewerState): ViewerState {
-  return state.protocol === "agent" && !bridgeKnowsAgent
-    ? { ...state, protocol: "rdp" }
-    : state;
-}
+// The page runs inside the desktop app, whose bridge has everything version 6 has. The app
+// never falls back to the browser's own APIs.
+export const appMode =
+  (window.desktop?.bridgeVersion ?? 0) >= REQUIRED_BRIDGE_VERSION;
 
 async function request<T>(
   path: string,
@@ -155,26 +142,19 @@ export const api = {
   // Relays the page's WebRTC offer to the Mac agent through the gateway.
   agentSession: (input: ConnectInput & { sdp: string }) =>
     request<{ sdp: string }>("/api/agent-sessions", input),
-  // Set in an app with its own Tailscale node (bridge version 6); browsers and older apps
-  // reach the Mac agent's address themselves.
-  mediaRelay:
-    bridgeVersion >= 6
-      ? (address: string, port: number) =>
-          window.desktop!.mediaRelay!(address, port)
-      : undefined,
+  // The app reaches the Mac agent through its own Tailscale node; a browser reaches the
+  // agent's address itself.
+  mediaRelay: appMode
+    ? (address: string, port: number) =>
+        window.desktop!.mediaRelay(address, port)
+    : undefined,
   fullscreen: (enabled: boolean) => native.fullscreen(enabled),
   fullscreenState: () => native.fullscreenState(),
   onFullscreenChange: (callback: (enabled: boolean) => void) =>
     native.onFullscreenChange(callback),
-  viewerState: (state: ViewerState) => native.viewerState(forBridge(state)),
+  viewerState: (state: ViewerState) => native.viewerState(state),
   onViewerAction: (callback: (action: string) => void) =>
     native.onViewerAction(callback),
-  // True only in the Windows app (bridge 4 with the key lock); browsers never have it.
-  keyLockSupported: appMode && window.desktop!.keyLockSupported === true,
-  keyLock: (on: boolean) =>
-    appMode && window.desktop!.keyLock
-      ? window.desktop!.keyLock(on)
-      : Promise.resolve(false),
   // Bridge version 7 (the Rust app): the page's top bar is the window's title bar, and on
   // Windows the app hands over the system's keys while the page asks for them.
   titleBar: appMode ? window.desktop!.titleBar : undefined,
@@ -188,22 +168,15 @@ export const api = {
     window.desktop!.onCapturedKey!(callback),
   // Only the app has an address to change; in a browser the address bar is the setting.
   openSetup: () => (appMode ? window.desktop!.openSetup() : Promise.resolve()),
-  // The app's updater (bridge version 5). Browsers and older apps have none, and an
-  // unpackaged app answers supported: false.
+  // The app's updater; an app that is not installed answers supported: false.
   updateState: (): Promise<UpdateState> =>
-    appMode && window.desktop!.updateState
+    appMode
       ? window.desktop!.updateState()
       : Promise.resolve({ supported: false, ready: "" }),
   checkUpdate: () =>
-    appMode && window.desktop!.checkUpdate
-      ? window.desktop!.checkUpdate()
-      : Promise.resolve(),
+    appMode ? window.desktop!.checkUpdate() : Promise.resolve(),
   restartUpdate: () =>
-    appMode && window.desktop!.restartUpdate
-      ? window.desktop!.restartUpdate()
-      : Promise.resolve(),
+    appMode ? window.desktop!.restartUpdate() : Promise.resolve(),
   onUpdateReady: (callback: (version: string) => void) =>
-    appMode && window.desktop!.onUpdateReady
-      ? window.desktop!.onUpdateReady(callback)
-      : () => {},
+    appMode ? window.desktop!.onUpdateReady(callback) : () => {},
 };

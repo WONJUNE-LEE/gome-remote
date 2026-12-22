@@ -185,7 +185,7 @@ export function createViewer(home: Home) {
     // closes) so the remote is not left with a key down. The Mac channel drops them instead.
     if (guacamole) sync?.flush();
     flow.stopped();
-    keys.end();
+    keys.update(false);
     resolution.stopped();
     resizeObserver?.disconnect();
     resizeObserver = undefined;
@@ -202,7 +202,7 @@ export function createViewer(home: Home) {
     session?.release();
     stopKeeping();
     endSync();
-    keys.end();
+    keys.update(false);
     resolution.stopped();
     showState("ended");
     showOverlay("ended", endText(reason));
@@ -473,9 +473,7 @@ export function createViewer(home: Home) {
         return;
       picker.value = size;
       picker.dispatchEvent(new Event("change"));
-    } else if (action === "disconnect" || action === "back")
-      // old apps (bridge 4 and earlier) still send "back" from their 서버 목록 menu entry
-      disconnect();
+    } else if (action === "disconnect") disconnect();
     else if (action === "reconnect") flow.reconnect();
     else if (action === "text-input") openTextDialog();
     else if (action === "paste-clipboard") pasteClipboard();
