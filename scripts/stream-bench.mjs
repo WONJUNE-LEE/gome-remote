@@ -2,9 +2,9 @@
 // synthetic screen like the page does, reads the frame number drawn in every picture, and
 // reports how long each frame took from the capture to the receiver and to the screen.
 //
-//   node scripts/stream-bench.mjs pages pages.nv12      (once: the pictures the screen shows)
+//   bun scripts/stream-bench.mjs pages pages.nv12      (once: the pictures the screen shows)
 //   ssh -N -L 18479:127.0.0.1:18479 <mac> &
-//   PW_CORE=/path/to/node_modules/playwright-core node scripts/stream-bench.mjs [seconds] [WxH]
+//   PW_CORE=/path/to/node_modules/playwright-core bun scripts/stream-bench.mjs [seconds] [WxH]
 //
 // Delays are from the capture to the browser having the whole frame ("arrived") and to its place
 // on the screen ("shown"). The two clocks are compared over the control port, which is good to a

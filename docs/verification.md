@@ -14,9 +14,9 @@ packaging. Socket, file-mode and `set-credential` tests run on POSIX and are ski
 on Windows, because the gateway is a Linux service.
 
 ```sh
-npm test          # bun test --parallel --timeout 30000 ./test
-npm run check     # tsc --noEmit
-npm run build     # vite build
+bun run test      # bun test --parallel --timeout 30000 ./test
+bun run check     # tsc --noEmit
+bun run build     # vite build
 ```
 
 - **Configuration (D3, D5)**, `test/config.test.js`: `allowedLogins` required and
@@ -168,7 +168,7 @@ CI also runs the built app with `--smoke-test` on Linux (under `xvfb-run`), Wind
 macOS: it opens the local address page with a throwaway data directory and no network, and
 exits 0 only if the page, its title and both bridges are as expected.
 
-`.github/workflows/release.yml` (tags `v*`) runs `npm test` and `npm run check` on every
+`.github/workflows/release.yml` (tags `v*`) runs `bun run test` and `bun run check` on every
 platform before it builds.
 
 ## Pre-tests (spec section 3)

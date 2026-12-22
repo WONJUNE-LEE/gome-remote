@@ -36,7 +36,7 @@ test(
     const dir = await mkdtemp(join(tmpdir(), "gr-init-agent-"));
     t.after(() => rm(dir, { recursive: true, force: true }));
     const result = spawnSync(
-      "node",
+      process.execPath,
       [
         script,
         join(dir, "gateway.json"),

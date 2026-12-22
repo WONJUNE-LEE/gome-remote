@@ -115,9 +115,8 @@ test(
     const dir = await workdir(t);
     const socketPath = join(dir, "g.sock");
     const child = spawn(
-      "node",
+      process.execPath,
       [
-        "--input-type=module",
         "-e",
         `import net from "node:net"; net.createServer().listen(${JSON.stringify(socketPath)}, () => console.log("up")); setInterval(() => {}, 1000);`,
       ],

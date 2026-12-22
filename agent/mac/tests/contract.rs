@@ -1,5 +1,5 @@
 //! The agent's side of the wire contract shared with the page and the gateway. The same
-//! file (`tests/fixtures/contract.json`) is read by the Node tests, which check that the
+//! file (`tests/fixtures/contract.json`) is read by the JavaScript tests, which check that the
 //! page's message builders produce exactly these input messages and that the gateway's
 //! status reader accepts exactly these status documents; here the agent checks that it
 //! understands every message and writes exactly these documents.

@@ -7,7 +7,7 @@ Wants=network-online.target
 Type=simple
 WorkingDirectory=%h/remote
 Environment=GOME_REMOTE_CONFIG=%h/.config/gome-remote/gateway.json
-ExecStart=/usr/bin/node server/index.js
+ExecStart=%h/.bun/bin/bun server/index.js
 Restart=on-failure
 RestartSec=3
 UMask=0077

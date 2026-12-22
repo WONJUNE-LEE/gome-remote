@@ -304,10 +304,14 @@ test(
 
 test("the real command refuses piped input", { skip: !posix }, async (t) => {
   const { configPath, credentialsFile } = await setup(t);
-  const result = spawnSync("node", [script.pathname, configPath, "mac"], {
-    input: "secret\nsecret\n",
-    encoding: "utf8",
-  });
+  const result = spawnSync(
+    process.execPath,
+    [script.pathname, configPath, "mac"],
+    {
+      input: "secret\nsecret\n",
+      encoding: "utf8",
+    },
+  );
   assert.equal(result.status, 2);
   assert.match(result.stderr, /interactive terminal/);
   assert.ok(!result.stdout.includes("secret"));
@@ -352,7 +356,7 @@ test(
     const { configPath, credentialsFile, dir } = await setup(t);
     const link = join(dir, "set-credential-link.mjs");
     await symlink(script.pathname, link);
-    const result = spawnSync("node", [link, configPath, "mac"], {
+    const result = spawnSync(process.execPath, [link, configPath, "mac"], {
       input: "secret\nsecret\n",
       encoding: "utf8",
     });

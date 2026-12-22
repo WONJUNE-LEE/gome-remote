@@ -1,0 +1,3 @@
+# Run vite, tsc and tauri on Bun too: their own first line asks for Node.
+[run]
+bun = true

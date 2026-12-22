@@ -179,7 +179,7 @@ test("options are checked, and the address always ends in #measure", () => {
 });
 
 test("run without arguments the script prints its usage and exits 2 without starting a browser", () => {
-  const result = spawnSync("node", [script], {
+  const result = spawnSync(process.execPath, [script], {
     encoding: "utf8",
     env: { ...process.env, GATEWAY_URL: "", PW_CORE: "/nonexistent" },
   });
@@ -278,7 +278,7 @@ test("of several drivers starting together exactly one gets the lock", async () 
     }
   `;
   const drivers = Array.from({ length: 6 }, () =>
-    spawn("node", ["--input-type=module", "-e", code]),
+    spawn(process.execPath, ["-e", code]),
   );
   const outputs = await Promise.all(
     drivers.map(

@@ -4,7 +4,7 @@
 //
 //   PW_CORE=/path/to/node_modules/playwright-core \
 //   GATEWAY_URL=https://your-server.your-tailnet.ts.net:8451/ \
-//   TILE_MATCH='새 방식' node scripts/measure-drive.mjs measure
+//   TILE_MATCH='새 방식' bun scripts/measure-drive.mjs measure
 //
 // Modes: `measure` (click-to-picture, N clicks) and `soak` (60 s of dragging and scrolling,
 // reporting the frame gaps). Run it once per tile (Mac agent, then Mac (VNC) with
