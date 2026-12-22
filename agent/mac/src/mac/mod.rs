@@ -83,10 +83,9 @@ pub fn run() {
     let backend = Arc::new(agent::sessions(config.bind));
     let router = Arc::new(Router::new(guard, backend));
     std::thread::spawn(move || {
-        if let Err(e) = http::serve(address, router) {
-            eprintln!("gome-remote-agent: {e:#}");
-            std::process::exit(4);
-        }
+        let Err(e) = http::serve(address, router);
+        eprintln!("gome-remote-agent: {e:#}");
+        std::process::exit(4);
     });
     // ScreenCaptureKit and the event posting want a live main run loop.
     unsafe { ffi::CFRunLoopRun() };

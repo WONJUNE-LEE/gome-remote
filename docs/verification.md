@@ -346,6 +346,14 @@ How to run them:
     refreshes, at 120 fewer. Without the 15 % cap on resends nothing changed, so it stays.
   Not covered: ScreenCaptureKit at 120 fps, the desktop apps, and what the higher priority of the
   agent's threads does by itself.
+- The agent's own HTTP server, 2026-12-23 (agent 0.2.4 against 0.2.3), on one Linux host with a stand-in
+  for the sessions. From an address that is not the gateway: one request with a `Content-Length` of
+  10^15 ended 0.2.3; 16 requests that never finished kept it from answering while they stayed open; 159
+  idle connections (at 256 file descriptors, the limit on the Mac) ended its listening for good while the
+  process lived on. 0.2.4 answers 403 after each of the three. The gateway's own client
+  (`server/agent-client.js`, on Bun and on Node) got a status, a session with a 60 KB offer, a 401 for a
+  wrong token, and 200 sessions within a second. `cargo test` and `clippy` pass on the Mac.
+  Not covered: 0.2.4 installed on the Mac.
 - Agent V2 (Windows app) and Agent V3 (Mac app). (Both against S1 and S5.)
 - Agent V4. Agent states: lock screen (unlocking through the agent, P1), display sleep, takeover, agent restart, nothing left
   pressed after a session, missing permission. Run 2026-10-16 against the operational install

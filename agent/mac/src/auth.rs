@@ -40,6 +40,11 @@ impl Guard {
         Guard { bind, gateway: canonical(gateway), token }
     }
 
+    pub fn is_gateway(&self, peer: IpAddr) -> bool {
+        let peer = canonical(peer);
+        peer == self.gateway && is_tailnet_ip(peer)
+    }
+
     /// `Host` exactly as a client addressing the bound address would send it.
     pub fn expected_host(&self) -> String {
         match self.bind.ip() {
@@ -49,8 +54,7 @@ impl Guard {
     }
 
     pub fn check(&self, request: &RequestMeta) -> Result<(), Reject> {
-        let peer = canonical(request.peer);
-        if peer != self.gateway || !is_tailnet_ip(peer) {
+        if !self.is_gateway(request.peer) {
             return Err(Reject::Forbidden("source"));
         }
         if request.host != Some(self.expected_host().as_str()) {

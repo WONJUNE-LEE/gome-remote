@@ -429,11 +429,12 @@ dependencies = [
 
 [[package]]
 name = "gome-remote-agent"
-version = "0.2.3"
+version = "0.2.4"
 dependencies = [
  "anyhow",
  "block2",
  "dispatch2",
+ "httparse",
  "libc",
  "objc2",
  "objc2-core-media",
@@ -444,6 +445,12 @@ dependencies = [
  "subtle",
  "tiny_http",
 ]
+
+[[package]]
+name = "httparse"
+version = "1.10.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6dbf3de79e51f3d586ab4cb9d5c3e2c14aa28ed23d180cf89b4df0454a69cc87"
 
 [[package]]
 name = "httpdate"

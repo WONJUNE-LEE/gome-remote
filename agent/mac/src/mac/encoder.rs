@@ -352,6 +352,7 @@ impl Drop for Encoder {
         unsafe {
             VTCompressionSessionCompleteFrames(self.session, CMTime::invalid());
             VTCompressionSessionInvalidate(self.session);
+            CFRelease(self.session);
             drop(Box::from_raw(self.refcon));
         }
     }
