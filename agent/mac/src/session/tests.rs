@@ -1301,8 +1301,8 @@ fn a_replaced_session_sends_no_more_notices() {
 }
 
 #[test]
-fn the_status_reports_version_0_2_0() {
-    assert_eq!(rig().agent.status().version, "0.2.0");
+fn the_status_reports_the_programs_version() {
+    assert_eq!(rig().agent.status().version, env!("CARGO_PKG_VERSION"));
 }
 
 #[test]
