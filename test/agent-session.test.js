@@ -640,22 +640,44 @@ test("when Command comes up, every other key still held is let go first (macOS b
   );
 });
 
-test("the Hangul key is sent as Lang1 however the browser names it; unnamed keys are not sent", async () => {
-  const h = await agentHarness();
+// macOS's shortcut for the previous input source, once.
+const SWITCH = ["+ControlLeft", "+Space", "-Space", "-ControlLeft"];
+const sentKeys = (h) =>
+  h
+    .messages()
+    .filter((m) => m.type === "key")
+    .map((m) => `${m.down ? "+" : "-"}${m.code}`);
+
+test("the Hangul key switches the Mac's input source once a press, however the browser names it; unnamed keys are not sent", async () => {
+  const h = await agentHarness({ swapKeys: true });
   await h.connect();
   h.surface.fire("keydown", { code: "Lang1", key: "HangulMode" });
+  h.surface.fire("keydown", { code: "Lang1", key: "HangulMode", repeat: true });
+  h.surface.fire("keyup", { code: "Lang1", key: "HangulMode" });
+  assert.deepEqual(sentKeys(h), SWITCH);
+  // Some keyboards send no keyup for it.
+  h.surface.fire("keydown", { code: "AltRight", key: "HangulMode" });
   h.surface.fire("keydown", { code: "", key: "HangulMode" });
+  assert.deepEqual(sentKeys(h), [...SWITCH, ...SWITCH, ...SWITCH]);
   const before = h.messages().length;
   h.surface.fire("keydown", { code: "", key: "Dead" });
   h.surface.fire("keydown", { code: "Unidentified", key: "Unidentified" });
   assert.equal(h.messages().length, before);
-  assert.deepEqual(
-    h
-      .messages()
-      .filter((m) => m.type === "key")
-      .map((m) => m.code),
-    ["Lang1", "Lang1"],
-  );
+});
+
+test("a Mac's Caps Lock switches the input source at each of its events; another computer's stays Caps Lock", async () => {
+  const mac = await agentHarness({ swapKeys: false });
+  await mac.connect();
+  // One press turns the lock on (keydown only), the next turns it off (keyup only).
+  mac.surface.fire("keydown", { code: "CapsLock", key: "CapsLock" });
+  assert.deepEqual(sentKeys(mac), SWITCH);
+  mac.surface.fire("keyup", { code: "CapsLock", key: "CapsLock" });
+  assert.deepEqual(sentKeys(mac), [...SWITCH, ...SWITCH]);
+  const other = await agentHarness({ swapKeys: true });
+  await other.connect();
+  other.surface.fire("keydown", { code: "CapsLock", key: "CapsLock" });
+  other.surface.fire("keyup", { code: "CapsLock", key: "CapsLock" });
+  assert.deepEqual(sentKeys(other), ["+CapsLock", "-CapsLock"]);
 });
 
 // ---- letting go ----

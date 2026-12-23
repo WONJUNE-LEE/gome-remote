@@ -235,11 +235,27 @@ export function createAgentSession(deps: AgentDeps): AgentSession {
     flushMove();
     send(message.wheel(d));
   };
+  // The 한/영 key, and Caps Lock on a Mac (its 한/영 key). macOS ignores a Caps Lock that a
+  // program presses, so the Mac gets its own shortcut for the previous input source,
+  // Control+Space. Browsers on a Mac report Caps Lock as one keydown when the lock turns on
+  // and one keyup when it turns off: each of them is a press.
+  const switchesInput = (code: string) =>
+    code === "Lang1" || (code === "CapsLock" && !deps.swapKeys);
+  const switchInput = () => {
+    send(message.key("ControlLeft", true));
+    send(message.key("Space", true));
+    send(message.key("Space", false));
+    send(message.key("ControlLeft", false));
+  };
   const onKey = (down: boolean) => (event: KeyboardEvent) => {
     const local = keyCode(event);
     event.preventDefault();
     event.stopPropagation();
     if (!local) return;
+    if (switchesInput(local)) {
+      if (local === "CapsLock" || (down && !event.repeat)) switchInput();
+      return;
+    }
     if (down)
       try {
         deps.onPasteKey?.(event);
