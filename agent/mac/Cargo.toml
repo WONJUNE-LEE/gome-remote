@@ -1,6 +1,6 @@
 [package]
 name = "gome-remote-agent"
-version = "0.2.3"
+version = "0.2.4"
 edition = "2021"
 rust-version = "1.85"
 publish = false
@@ -21,11 +21,15 @@ dev-install = []
 
 [dependencies]
 str0m = { version = "0.24", default-features = false, features = ["aws-lc-rs"] }
-tiny_http = "0.12"
+httparse = "1"
 serde_json = "1"
 anyhow = "1"
 libc = "0.2"
 subtle = "2"
+
+[dev-dependencies]
+# The control port of examples/stream_bench.rs.
+tiny_http = "0.12"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"

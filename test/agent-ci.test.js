@@ -85,7 +85,7 @@ test("the agent job is part of the same workflow as the other checks, on the sam
 test("Cargo.lock is committed and pins the WebRTC stack; deny.toml allows permissive licences only", async () => {
   const lock = await read("agent/mac/Cargo.lock");
   assert.match(lock, /name = "str0m"\nversion = "0\.24\./);
-  assert.match(lock, /name = "tiny_http"/);
+  assert.match(lock, /name = "httparse"/);
   const deny = await read("agent/mac/deny.toml");
   assert.match(deny, /unknown-registry = "deny"/);
   assert.match(deny, /unknown-git = "deny"/);

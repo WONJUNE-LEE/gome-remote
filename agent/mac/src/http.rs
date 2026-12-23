@@ -1,21 +1,33 @@
 //! The agent's HTTP interface for the gateway (spec D2, D5, D7): `GET /v1/status` and
 //! `POST /v1/sessions`. `route` holds every decision and is tested without a socket;
-//! `serve` only moves bytes between tiny_http and `route`.
+//! `serve` only moves bytes. Any device of the tailnet can connect, so the caller's address is
+//! checked before a byte is read, and nothing a caller does can end the listening.
 use crate::auth::{Backoff, Guard, Reject, RequestMeta};
 use crate::log_limit::LogLimiter;
 use crate::size::{self, Size};
 use crate::status::{Gate, Status};
 use serde_json::{json, Value};
-use std::io::Read;
-use std::net::{IpAddr, SocketAddr};
+use std::convert::Infallible;
+use std::io::{Read, Write};
+use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub const MAX_BODY: u64 = 64 * 1024;
 /// Requests handled at once. Each waits on its own thread, so a slowed-down failed
-/// login never delays a request that authenticates; beyond this the agent says 503.
+/// login never delays a request that authenticates; beyond this the agent hangs up.
 pub const MAX_IN_FLIGHT: usize = 16;
+/// Callers that are not the gateway and are being told so. Apart from the gateway's slots, so
+/// they cannot take those; beyond this they are hung up on.
+const MAX_STRANGERS: usize = 4;
+const MAX_HEAD: usize = 8 * 1024;
+/// How long a request may take to arrive, and an answer to leave.
+const TRANSFER_LIMIT: Duration = Duration::from_secs(5);
+/// How long a caller that was answered may take to hang up.
+const HANG_UP_LIMIT: Duration = Duration::from_secs(1);
+/// The pause after a connection could not be accepted (no file descriptor left, for example).
+const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
 
 pub struct SessionRequest {
     pub size: Size,
@@ -175,7 +187,7 @@ impl Router {
 
 /// The count of requests being handled. A slot is returned when its guard is dropped,
 /// including when the handler panics: a leaked slot would, after `MAX_IN_FLIGHT` panics,
-/// make the (still running, so never restarted) agent answer every request with 503.
+/// make the (still running, so never restarted) agent hang up on every request.
 #[derive(Clone, Default)]
 pub struct Slots(Arc<AtomicUsize>);
 pub struct Slot(Arc<AtomicUsize>);
@@ -197,60 +209,122 @@ impl Drop for Slot {
     }
 }
 
-/// Serves until the process ends. One thread per request, at most `MAX_IN_FLIGHT`.
-pub fn serve(bind: SocketAddr, router: Arc<Router>) -> anyhow::Result<()> {
-    let server = tiny_http::Server::http(bind).map_err(|e| anyhow::anyhow!("cannot bind {bind}: {e}"))?;
+/// Serves until the process ends; only a failure to bind comes back. One thread per request,
+/// at most `MAX_IN_FLIGHT`.
+pub fn serve(bind: SocketAddr, router: Arc<Router>) -> anyhow::Result<Infallible> {
+    let listener = TcpListener::bind(bind).map_err(|e| anyhow::anyhow!("cannot bind {bind}: {e}"))?;
     println!("[http] listening on {bind}");
-    let slots = Slots::default();
-    for request in server.incoming_requests() {
-        let Some(slot) = slots.try_acquire(MAX_IN_FLIGHT) else {
-            let _ = request.respond(tiny_http::Response::from_string("busy").with_status_code(503));
-            continue;
-        };
-        let router = router.clone();
-        std::thread::spawn(move || {
-            let _slot = slot;
-            handle(&router, request);
-        });
-    }
-    Ok(())
+    accept_all(&listener, &router)
 }
 
-fn header(request: &tiny_http::Request, name: &str) -> Option<String> {
-    request
-        .headers()
-        .iter()
-        .find(|h| h.field.as_str().as_str().eq_ignore_ascii_case(name))
-        .map(|h| h.value.as_str().to_string())
-}
-
-fn handle(router: &Router, mut request: tiny_http::Request) {
-    let Some(peer) = request.remote_addr().map(|a| a.ip()) else { return };
-    let method = request.method().as_str().to_string();
-    let path = request.url().split('?').next().unwrap_or("/").to_string();
-    let (host, origin, authorization, content_type) = (
-        header(&request, "Host"),
-        header(&request, "Origin"),
-        header(&request, "Authorization"),
-        header(&request, "Content-Type"),
-    );
-    let head = Head {
-        method: &method,
-        path: &path,
-        peer,
-        host: host.as_deref(),
-        origin: origin.as_deref(),
-        authorization: authorization.as_deref(),
-        content_type: content_type.as_deref(),
-        content_length: request.body_length().map(|n| n as u64),
+fn accept_all(listener: &TcpListener, router: &Arc<Router>) -> ! {
+    let (gateway, strangers) = (Slots::default(), Slots::default());
+    let mut trouble = LogLimiter::default();
+    let mut log = |e: std::io::Error| {
+        if let Some(line) = trouble.line(Instant::now(), &format!("[http] connection not served: {e}")) {
+            eprintln!("{line}");
+        }
     };
-    let reply = router.route(&head, request.as_reader());
-    if !reply.delay.is_zero() {
-        std::thread::sleep(reply.delay);
+    loop {
+        let (stream, peer) = match listener.accept() {
+            Ok((stream, address)) => (stream, address.ip()),
+            Err(e) => {
+                log(e);
+                std::thread::sleep(ACCEPT_PAUSE);
+                continue;
+            }
+        };
+        let slot = if router.guard.is_gateway(peer) {
+            gateway.try_acquire(MAX_IN_FLIGHT)
+        } else {
+            strangers.try_acquire(MAX_STRANGERS)
+        };
+        let Some(slot) = slot else { continue }; // hangs up
+        let router = router.clone();
+        let started = std::thread::Builder::new().spawn(move || {
+            let _slot = slot;
+            let reply = answer(&router, &stream, peer, TRANSFER_LIMIT);
+            std::thread::sleep(reply.delay);
+            let _ = send(&stream, &reply); // a caller that is gone needs no answer
+        });
+        if let Err(e) = started {
+            log(e);
+        }
     }
-    let header = tiny_http::Header::from_bytes(&b"Content-Type"[..], &b"application/json"[..]).unwrap();
-    let _ = request
-        .respond(tiny_http::Response::from_string(reply.body).with_status_code(reply.status).with_header(header));
+}
+
+/// Reads from a socket until a moment, however slowly the bytes come.
+struct Until<'a>(&'a TcpStream, Instant);
+impl Read for Until<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let left = self.1.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        self.0.set_read_timeout(Some(left))?;
+        self.0.read(buf)
+    }
+}
+
+/// The answer to a connection's one request, which has `limit` to arrive.
+fn answer(router: &Router, stream: &TcpStream, peer: IpAddr, limit: Duration) -> Reply {
+    if !router.guard.is_gateway(peer) {
+        router.log_refusal("source");
+        return Reply::error(403, "forbidden");
+    }
+    let mut incoming = Until(stream, Instant::now() + limit);
+    let mut bytes = Vec::new();
+    while bytes.len() < MAX_HEAD {
+        let mut chunk = [0; 1024];
+        match incoming.read(&mut chunk) {
+            Ok(n) if n > 0 => bytes.extend_from_slice(&chunk[..n]),
+            _ => return Reply::error(408, "request incomplete"),
+        }
+        let mut headers = [httparse::EMPTY_HEADER; 32];
+        let mut request = httparse::Request::new(&mut headers);
+        match request.parse(&bytes) {
+            Ok(httparse::Status::Complete(length)) => {
+                return router.route(&head(&request, peer), &mut bytes[length..].chain(incoming));
+            }
+            Ok(httparse::Status::Partial) => {}
+            Err(_) => return Reply::error(400, "bad request"),
+        }
+    }
+    Reply::error(431, "head too large")
+}
+
+fn head<'a>(request: &httparse::Request<'_, 'a>, peer: IpAddr) -> Head<'a> {
+    let header = |name: &str| {
+        let found = request.headers.iter().find(|h| h.name.eq_ignore_ascii_case(name))?;
+        // A value that is not text still counts as present.
+        Some(std::str::from_utf8(found.value).unwrap_or("\u{fffd}"))
+    };
+    Head {
+        method: request.method.unwrap_or_default(),
+        path: request.path.unwrap_or_default().split('?').next().unwrap_or_default(),
+        peer,
+        host: header("Host"),
+        origin: header("Origin"),
+        authorization: header("Authorization"),
+        content_type: header("Content-Type"),
+        content_length: header("Content-Length").and_then(|n| n.parse().ok()),
+    }
+}
+
+fn send(stream: &TcpStream, reply: &Reply) -> std::io::Result<()> {
+    let head = format!(
+        "HTTP/1.1 {} \r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        reply.status,
+        reply.body.len()
+    );
+    stream.set_write_timeout(Some(TRANSFER_LIMIT))?;
+    let mut out = stream;
+    out.write_all((head + &reply.body).as_bytes())?;
+    // A socket closed with bytes unread resets the connection, and the answer can go with it:
+    // read on until the caller has hung up.
+    stream.shutdown(Shutdown::Write)?;
+    std::io::copy(&mut Until(stream, Instant::now() + HANG_UP_LIMIT), &mut std::io::sink())?;
+    Ok(())
 }
 
 // ---- tests ----
@@ -452,6 +526,104 @@ mod tests {
             assert!(outcome.is_err());
             assert_eq!(slots.in_flight(), 0, "the panicking handler gave its slot back");
         }
+    }
+
+    /// Both ends of a connection: the caller's, and the agent's.
+    fn connection() -> (TcpStream, TcpStream) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let caller = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        caller.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        (caller, listener.accept().unwrap().0)
+    }
+    /// What the gateway gets for the pieces it sends, and whether a session was started.
+    fn exchange(pieces: &[&str], limit: Duration) -> (String, bool) {
+        let (mut caller, stream) = connection();
+        let (r, fake) = router();
+        let served = std::thread::spawn(move || {
+            let reply = answer(&r, &stream, "100.64.0.10".parse().unwrap(), limit);
+            send(&stream, &reply)
+        });
+        for piece in pieces {
+            caller.write_all(piece.as_bytes()).unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let mut text = String::new();
+        caller.read_to_string(&mut text).unwrap();
+        drop(caller);
+        served.join().unwrap().unwrap();
+        (text, fake.started.load(SeqCst))
+    }
+    fn session_request(length: usize) -> String {
+        format!(
+            "POST /v1/sessions?x=1 HTTP/1.1\r\nhost: 100.64.0.20:18471\r\nauthorization: {BEARER}\r\n\
+             content-type: application/json\r\ncontent-length: {length}\r\n\r\n"
+        )
+    }
+
+    #[test]
+    fn a_request_of_the_gateway_is_answered_however_its_bytes_are_cut() {
+        let whole = session_request(GOOD_BODY.len()) + GOOD_BODY;
+        let (start, end) = whole.split_at(40);
+        let (middle, last) = end.split_at(end.len() - 10);
+        for pieces in [&[whole.as_str()][..], &[start, middle, last]] {
+            let (text, started) = exchange(pieces, TRANSFER_LIMIT);
+            assert!(text.starts_with("HTTP/1.1 200 \r\n"), "{text}");
+            assert!(text.ends_with(r#"{"sdp":"v=0\r\nanswer"}"#), "{text}");
+            assert!(started);
+        }
+        let status = format!("GET /v1/status HTTP/1.1\r\nHost: 100.64.0.20:18471\r\nAuthorization: {BEARER}\r\n\r\n");
+        assert!(exchange(&[&status], TRANSFER_LIMIT).0.contains(r#""screen":"granted""#));
+    }
+
+    #[test]
+    fn a_request_that_never_ends_is_answered_at_the_limit() {
+        let limit = Duration::from_millis(200);
+        for (piece, status) in [
+            ("GET /v1/status HTT".to_string(), 408),
+            (session_request(500) + "{", 400),
+            ("nonsense\r\n\r\n".to_string(), 400),
+            (format!("GET / HTTP/1.1\r\nX: {}", "x".repeat(MAX_HEAD)), 431),
+            // The declared length is not reserved, and the bytes that did come do not lose the answer.
+            (session_request(1_000_000_000_000_000) + &"x".repeat(100_000), 413),
+            (session_request(5).replace(BEARER, "Bearer wrong") + "hello", 401),
+        ] {
+            let (text, started) = exchange(&[&piece], limit);
+            assert!(text.starts_with(&format!("HTTP/1.1 {status} ")), "{status}: {text}");
+            assert!(!started);
+        }
+    }
+
+    #[test]
+    fn strangers_get_403_and_cannot_stop_the_listening() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let (r, _) = router();
+        std::thread::spawn(move || accept_all(&listener, &Arc::new(r)));
+        // The caller is 127.0.0.1, which is not the gateway. install.sh relies on this 403.
+        let refused = || {
+            let mut caller = TcpStream::connect(address).unwrap();
+            caller.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            let _ = caller.write_all(b"GET /v1/status HTTP/1.1\r\nHost: x\r\n\r\n");
+            let mut text = String::new();
+            let _ = caller.read_to_string(&mut text);
+            text.starts_with("HTTP/1.1 403 ")
+        };
+        assert!(refused());
+        // The three ways that took the agent down when a library read the request first.
+        let mut callers = Vec::new();
+        for request in [
+            "POST / HTTP/1.1\r\nContent-Length: 1000000000000000\r\n\r\n",
+            "POST / HTTP/1.1\r\nContent-Length: 2000\r\n\r\n",
+            "",
+        ] {
+            for _ in 0..30 {
+                let mut caller = TcpStream::connect(address).unwrap();
+                let _ = caller.write_all(request.as_bytes());
+                callers.push(caller);
+            }
+        }
+        std::thread::sleep(HANG_UP_LIMIT + Duration::from_millis(500));
+        assert!(refused(), "the strangers still hold their ends open");
     }
 
     #[test]
