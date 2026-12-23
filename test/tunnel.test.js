@@ -62,7 +62,6 @@ class FakeWs extends EventEmitter {
 // array of instructions) as fast as it can, recording whether its own writes back up.
 async function guacd(t, payload) {
   const server = net.createServer((socket) => {
-    server.socket = socket;
     socket.on("error", () => {});
     socket.setEncoding("utf8");
     let seen = "";
@@ -70,6 +69,8 @@ async function guacd(t, payload) {
       seen += chunk;
       if (seen.includes("6.select,") && !server.argsSent) {
         server.argsSent = true;
+        // The bridge's connection: another program may look at an open port too.
+        server.socket = socket;
         socket.write(wire(["args", "hostname"]));
       }
       if (seen.includes("7.connect,") && !server.readySent) {
