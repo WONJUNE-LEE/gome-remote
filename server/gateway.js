@@ -6,7 +6,14 @@ import { WebSocketServer } from "ws";
 import { bridge } from "./tunnel.js";
 import { ManageError } from "./targets.js";
 import { AgentError, createAgentClient } from "./agent-client.js";
-import { Refusal, json, noContent, readObject, serveFile } from "./http.js";
+import {
+  Refusal,
+  badInput,
+  json,
+  noContent,
+  readObject,
+  serveFile,
+} from "./http.js";
 
 export const FORBIDDEN_LOGIN_MESSAGE =
   "이 기기의 Tailscale 계정으로는 쓸 수 없습니다.";
@@ -14,7 +21,6 @@ export const FORBIDDEN_LOGIN_MESSAGE =
 export const AGENT_MESSAGES = {
   permission:
     "Mac에서 화면 기록·손쉬운 사용 권한이 필요합니다. Mac (VNC)로 들어가 허용할 수 있습니다.",
-  locked: "Mac이 잠겨 있습니다. Mac (VNC)로 잠금을 해제하세요.",
   unavailable: "연결할 수 없습니다.",
 };
 const AGENT_BODY_LIMIT = 64 * 1024;
@@ -32,7 +38,10 @@ export class Tickets {
   issue(value) {
     this.sweep();
     if (this.#entries.size >= 64)
-      throw new Error("Too many pending connections.");
+      throw new Refusal(
+        429,
+        "대기 중인 연결이 너무 많습니다. 잠시 뒤 다시 시도해주세요.",
+      );
     const ticket = randomBytes(32).toString("base64url");
     this.#entries.set(ticket, { value, expires: this.now() + this.ttl });
     return ticket;
@@ -57,7 +66,7 @@ export function validateSize(width, height) {
     height < 480 ||
     height > 2160
   )
-    throw new Error("Invalid resolution.");
+    throw badInput();
 }
 
 // `credentials` comes from the gateway's credential store, never from the caller.
@@ -114,6 +123,10 @@ function reachable(target) {
     socket.once("error", () => done(false));
   });
 }
+
+// One line for the log: the stack is dropped.
+const oneLine = (error) =>
+  `${String(error?.name ?? "Error")}: ${String(error?.message ?? "").split(/\r?\n/, 1)[0]}`;
 
 function loopbackOrigin(value) {
   try {
@@ -276,8 +289,7 @@ export function createGateway(
   async function startAgentSession(req, res) {
     const input = await readObject(req, AGENT_BODY_LIMIT);
     const { width, height, sdp } = input;
-    if (typeof sdp !== "string" || !sdp.startsWith("v=0"))
-      throw new Error("Invalid offer.");
+    if (typeof sdp !== "string" || !sdp.startsWith("v=0")) throw badInput();
     validateSize(width, height);
     const { target, credential } = await sessionTarget(input, true, [
       "agentToken",
@@ -295,13 +307,11 @@ export function createGateway(
       if (error instanceof AgentError && error.kind === "rejected")
         throw new Refusal(409, AGENT_MESSAGES[error.code], error.code);
       // Anything that is not the client's own error is a bug here: say so once, in one
-      // line with no secret (the token is cut out of the message, the stack is dropped).
-      if (!(error instanceof AgentError)) {
-        const message = String(error?.message ?? "").split(/\r?\n/, 1)[0];
+      // line with no secret (the token is cut out of the message).
+      if (!(error instanceof AgentError))
         log(
-          `Mac agent session for "${target.id}" failed unexpectedly: ${String(error?.name ?? "Error")}: ${message.split(credential.agentToken).join("[token]")}`,
+          `Mac agent session for "${target.id}" failed unexpectedly: ${oneLine(error).split(credential.agentToken).join("[token]")}`,
         );
-      }
       // Bad token, timeout, unreachable, nonsense: the page only learns "unavailable".
       throw new Refusal(424, AGENT_MESSAGES.unavailable, "unavailable");
     }
@@ -350,21 +360,22 @@ export function createGateway(
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Referrer-Policy", "no-referrer");
     try {
-      const { pathname } = new URL(req.url, "http://gateway");
+      const { pathname } = URL.parse(req.url, "http://gateway") ?? {};
+      if (!pathname) throw badInput();
       if (pathname === "/healthz" && req.method === "GET")
         json(res, 200, { ok: true });
       else if (pathname.startsWith("/api/"))
         await answerApi(req, res, pathname);
       else await serveFile(req, res, dist, pathname);
     } catch (error) {
-      if (res.headersSent) res.end();
-      else if (error instanceof Refusal) json(res, error.status, error.body);
+      if (error instanceof Refusal) json(res, error.status, error.body);
       else if (error instanceof ManageError)
         json(res, error.status, { error: error.message });
-      else
-        json(res, 400, {
-          error: "요청을 처리할 수 없습니다. 입력값을 확인해주세요.",
-        });
+      else {
+        log(`${req.method} ${req.url.split("?")[0]} failed: ${oneLine(error)}`);
+        if (res.headersSent) res.end();
+        else json(res, 500, { error: "서버에서 문제가 생겼습니다." });
+      }
     }
   });
   server.requestTimeout = 10_000;

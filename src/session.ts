@@ -206,6 +206,9 @@ export function createViewer(home: Home) {
     resolution.stopped();
     showState("ended");
     showOverlay("ended", endText(reason));
+    // The remote view keeps every key for itself: Tab goes on from the card. Not to a button,
+    // which the Enter that was meant for the remote would press.
+    el("overlay").focus();
     tellApp();
   }
   async function connect(input: ConnectInput) {
@@ -425,6 +428,7 @@ export function createViewer(home: Home) {
   function openTextDialog() {
     if (!flow.active) return;
     session?.release();
+    el("text-error").hidden = true;
     dialog("text-dialog").showModal();
     el("remote-text").focus();
   }
@@ -458,7 +462,11 @@ export function createViewer(home: Home) {
   el<HTMLFormElement>("text-form").onsubmit = (event) => {
     event.preventDefault();
     const input = el<HTMLTextAreaElement>("remote-text");
-    if (flow.active && input.value) session?.sendText(input.value);
+    // The session can end behind the open dialog: what was typed stays.
+    const done =
+      !input.value || (flow.active && !!session?.sendText(input.value));
+    el("text-error").hidden = done;
+    if (!done) return;
     input.value = "";
     dialog("text-dialog").close();
   };

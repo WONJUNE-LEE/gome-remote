@@ -1265,3 +1265,43 @@ test(
     assert.deepEqual(manager.calls, []);
   },
 );
+
+test("a failure of the server itself is a 500 with one log line, and what the caller sent wrong is a 400 with none", async (t) => {
+  const logs = [];
+  const broken = () => {
+    throw new TypeError("no such thing\nsecond line");
+  };
+  const gateway = createGateway(
+    validateConfig({ ...base, publicOrigin: ORIGIN, devLogin: LOGIN }),
+    {
+      credentials: { lookup: broken },
+      probe: async () => true,
+      log: (line) => logs.push(line),
+    },
+  );
+  gateway.server.listen(0, "127.0.0.1");
+  await once(gateway.server, "listening");
+  t.after(() => gateway.close());
+  const url = `http://127.0.0.1:${gateway.server.address().port}`;
+  const post = (body) =>
+    fetch(`${url}/api/sessions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body,
+    });
+  for (const response of [
+    await post("{"),
+    await post("[]"),
+    await fetch(`${url}/%E0%A4%A`),
+  ]) {
+    assert.equal(response.status, 400);
+    assert.match((await response.json()).error, /입력값을 확인/);
+  }
+  assert.deepEqual(logs, []);
+  const response = await fetch(`${url}/api/targets?x=1`);
+  assert.equal(response.status, 500);
+  assert.deepEqual(await response.json(), {
+    error: "서버에서 문제가 생겼습니다.",
+  });
+  assert.deepEqual(logs, ["GET /api/targets failed: TypeError: no such thing"]);
+});

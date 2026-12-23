@@ -173,8 +173,36 @@ pub fn restart(app: &AppHandle) {
     match install(app, true) {
         // On Windows the installer has already ended the app and starts it again.
         Some(Ok(())) => app.restart(),
-        Some(Err(error)) => eprintln!("Update not installed: {error}"),
+        Some(Err(error)) => {
+            eprintln!("Update not installed: {error}");
+            tauri::async_runtime::spawn(install_failed(app.clone(), error.to_string()));
+        }
         None => {}
+    }
+}
+
+/// The download is used up: nothing offers the restart any more, and the next check gets it
+/// again.
+async fn install_failed(app: AppHandle, error: String) {
+    if let Err(error) = menu::set(&app) {
+        eprintln!("Menu not updated: {error}");
+    }
+    app::emit_gateway(&app, "update-ready", &"");
+    // Windows: the helper was ended for the installer, so the app has to start again.
+    let next = if cfg!(windows) {
+        "앱을 다시 시작합니다. 설정 메뉴의 '업데이트 확인'으로 다시 받을 수 있습니다."
+    } else {
+        "설정 메뉴의 '업데이트 확인'으로 다시 받을 수 있습니다."
+    };
+    notify(
+        &app,
+        MessageLevel::Error,
+        "업데이트를 설치하지 못했습니다.",
+        &format!("{next}\n\n{error}"),
+    )
+    .await;
+    if cfg!(windows) {
+        app.restart();
     }
 }
 

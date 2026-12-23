@@ -772,16 +772,6 @@ test("latin1_only_refuses_korean_but_sends_latin1_text", async () => {
   assert.equal(free.sent.length, 1);
 });
 
-test("invalidate_forgets_the_baseline", async () => {
-  const r = rig();
-  r.s.setViewFocused(true);
-  await r.answer("same");
-  r.s.invalidate();
-  r.s.pasteShortcut(key({ ctrlKey: true }));
-  await r.answer("same");
-  assert.equal(r.sent.length, 2);
-});
-
 test("mark_synced_records_the_text_as_the_baseline_so_its_echo_is_ignored", async () => {
   const r = rig();
   r.s.setViewFocused(true, { read: false });

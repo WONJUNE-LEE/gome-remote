@@ -260,6 +260,8 @@ history before this change; they say nothing about the Rust app.
   owner's report (whether by quitting or by 다시 시작해서 업데이트 was not said).
 - Not yet seen: an update on the Mac, installed when the app is quit or with 다시 시작해서
   업데이트, which must bring the app back.
+- Not yet seen: the message that an update could not be installed (added 2026-12-23), after which
+  the Windows app starts again.
 
 ## Pending: the Mac agent's device checks (not yet run)
 

@@ -549,10 +549,7 @@ test(
   { skip: !posix },
   async (t) => {
     const f = await fixture(t);
-    for (const [agentStatus, code] of [
-      [403, "permission"],
-      [423, "locked"],
-    ]) {
+    for (const [agentStatus, code] of [[403, "permission"]]) {
       f.agentBehaviour.session = (_req, res) =>
         reply(res, agentStatus, {
           error: "text the page must never see",
@@ -580,7 +577,6 @@ test(
       "403 with an unknown code": (_req, res) =>
         reply(res, 403, { code: "mystery" }),
       "403 without a code": (_req, res) => reply(res, 403, {}),
-      "423 without a code": (_req, res) => reply(res, 423, {}),
       400: (_req, res) => reply(res, 400, { error: "offer rejected" }),
       500: (_req, res) => reply(res, 500, { error: "session failed" }),
       "503 busy": (_req, res) => reply(res, 503, "busy"),
@@ -616,11 +612,11 @@ test(
     const f = await fixture(t);
     assert.equal((await tile(f)).agent.issue, "none");
     f.agentBehaviour.session = (_req, res) =>
-      reply(res, 423, { code: "locked" });
+      reply(res, 403, { code: "permission" });
     f.agentBehaviour.status = (_req, res) =>
-      reply(res, 200, { ...HEALTHY, locked: true });
+      reply(res, 200, { ...HEALTHY, screen: "denied" });
     assert.equal((await f.post(good)).status, 409);
-    assert.equal((await tile(f)).agent.issue, "locked");
+    assert.equal((await tile(f)).agent.issue, "permission");
   },
 );
 

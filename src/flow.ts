@@ -36,7 +36,7 @@ export interface SessionEffects {
   // Starts exactly one connection attempt.
   begin(input: ConnectInput): void;
   // Shows that the session is over. `reason` is why, when the session knows (Mac agent
-  // sessions: "permission", "locked", "unavailable", ...); Guacamole sessions give none.
+  // sessions: "permission", "unavailable", ...); Guacamole sessions give none.
   ended(reason?: string): void;
 }
 

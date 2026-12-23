@@ -239,23 +239,10 @@ export const message = {
 export const MAX_CLIPBOARD_TEXT_BYTES = 64 * 1024;
 export const MAX_CLIPBOARD_MESSAGE_BYTES = 256 * 1024;
 
-// What the agent may send back over the same channel. Only `replaced`: another device took
-// the session over and the agent is about to close this connection. Anything else (other
-// types, binary data, malformed text) is ignored.
-export type Notice = "replaced";
-export function parseNotice(data: unknown): Notice | undefined {
-  if (typeof data !== "string" || data.length > 256) return undefined;
-  try {
-    const value: unknown = JSON.parse(data);
-    const type = (value as { type?: unknown } | null)?.type;
-    return type === "replaced" ? type : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-// Every message the agent may send back, text frames only. A message that is malformed,
-// unknown, binary or too long is `undefined`: dropped, never guessed at.
+// Every message the agent may send back over the same channel, text frames only (`replaced`:
+// another device took the session over and the agent is about to close this connection). A
+// message that is malformed, unknown, binary or too long is `undefined`: dropped, never
+// guessed at.
 export type SkipReason =
   "too-large" | "read-denied" | "locked-multiline" | "locked-empty";
 export type AgentMessage =

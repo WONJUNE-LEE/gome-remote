@@ -9,7 +9,7 @@ export class ApiError extends Error {
   kind: "unreachable" | "forbidden" | "failed";
   status: number;
   // The gateway's machine-readable reason, when it gave one (agent refusals: "permission",
-  // "locked", "setup", "unavailable").
+  // "setup", "unavailable").
   code?: string;
   constructor(
     kind: "unreachable" | "forbidden" | "failed",

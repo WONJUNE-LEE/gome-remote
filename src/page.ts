@@ -93,7 +93,7 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
   <section id="session" class="session" hidden>
     <div id="viewport" class="viewport">
       <div id="notice" class="notice" role="status" hidden></div>
-      <div id="overlay" class="overlay">
+      <div id="overlay" class="overlay" tabindex="-1">
         <h2 id="overlay-title"></h2>
         <div id="overlay-spinner" class="overlay-progress" role="status"><span class="spinner small"></span><span>원격 화면을 여는 중입니다</span></div>
         <p id="overlay-detail" hidden>작업은 그대로 남아 있습니다</p>
@@ -160,6 +160,7 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
   <dialog id="text-dialog" class="sheet" aria-labelledby="text-title"><form id="text-form">
     <div class="sheet-head"><h2 id="text-title">원격 화면에 텍스트 입력</h2></div>
     <div class="sheet-body"><p class="help">원격 앱의 입력 위치를 먼저 선택하세요</p><textarea id="remote-text" rows="5" maxlength="4000" aria-label="보낼 텍스트"></textarea></div>
+    <p id="text-error" class="form-error" role="alert" hidden>연결이 끊겨 입력하지 못했습니다. 쓴 글은 남아 있으니 다시 연결한 뒤 입력하세요.</p>
     <div class="sheet-foot"><button type="button" data-close="text-dialog">취소</button><button class="primary" type="submit">입력</button></div>
   </form></dialog>
 `;

@@ -15,7 +15,7 @@ const fixture = JSON.parse(
   ),
 );
 const input = await loadTs("agent-input.ts");
-const { message, parseAgentMessage, parseNotice } = input;
+const { message, parseAgentMessage } = input;
 
 // How the page builds each message from the values the fixture carries.
 const build = {
@@ -73,34 +73,27 @@ test("the page understands exactly the agent's notices of the contract", () => {
       .sort(),
     ["locked-empty", "locked-multiline", "read-denied", "too-large"],
   );
-  // `parseNotice` still reads only `replaced`.
-  for (const sample of fixture.notice)
-    assert.equal(
-      parseNotice(JSON.stringify(sample)),
-      sample.type === "replaced" ? "replaced" : undefined,
-    );
   // An input message is not an agent message, except `clipboard`, which has the same shape
   // in both directions (the agent never receives its own notices, nor the page its own).
-  for (const sample of fixture.input) {
-    assert.equal(parseNotice(JSON.stringify(sample)), undefined);
+  for (const sample of fixture.input)
     if (sample.type !== "clipboard")
       assert.equal(parseAgentMessage(JSON.stringify(sample)), undefined);
-  }
   // The agent sends text frames (the Rust peer test checks that); a binary frame of the
   // same bytes reaches the page as an ArrayBuffer and is ignored.
   assert.equal(fixture.noticeFrame, "text");
   for (const sample of fixture.notice) {
     const bytes = new TextEncoder().encode(JSON.stringify(sample));
-    assert.equal(parseNotice(bytes), undefined);
-    assert.equal(parseNotice(bytes.buffer), undefined);
     assert.equal(parseAgentMessage(bytes), undefined);
     assert.equal(parseAgentMessage(bytes.buffer), undefined);
   }
   // A notice padded beyond 256 characters is not one.
   const padded = JSON.stringify(fixture.notice[0]) + " ".repeat(256);
   assert.ok(padded.length > 256);
-  assert.equal(parseNotice(padded), undefined);
-  assert.equal(parseNotice(padded.slice(0, 256)), fixture.notice[0].type);
+  assert.equal(parseAgentMessage(padded), undefined);
+  assert.deepEqual(
+    plain(parseAgentMessage(padded.slice(0, 256))),
+    fixture.notice[0],
+  );
 });
 
 test("the gateway accepts every status document of the contract and reduces it as the contract says", () => {
