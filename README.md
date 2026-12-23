@@ -257,9 +257,9 @@ Or add the Mac in the app (**기기 추가**, then the Mac's Tailscale address a
 token). The agent is still installed on the Mac by hand; the app only takes its address
 and key.
 
-In Korean Mac settings, the 한/영 key needs **System Settings > Keyboard >
-Input Sources > Use the Caps Lock key to switch to and from ABC** to be on: the Windows
-Hangul key is sent as one Caps Lock press.
+The 한/영 key (from a Mac client: Caps Lock) reaches the Mac as Control+Space, the macOS
+shortcut "Select the previous input source". It is on by default; keep it on in **System
+Settings > Keyboard > Keyboard Shortcuts > Input Sources**.
 
 Good to know:
 

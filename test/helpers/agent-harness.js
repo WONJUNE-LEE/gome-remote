@@ -131,6 +131,8 @@ export async function agentHarness({
   frameCallbacks = true,
   // The browser has `pointerrawupdate` (Chromium).
   rawUpdates = false,
+  // The client is not a Mac.
+  swapKeys = false,
 } = {}) {
   const peers = [];
   const nodes = [];
@@ -254,6 +256,7 @@ export async function agentHarness({
   const mod = await loadTs("agent.ts", globals, { "./agent-input": input });
 
   const deps = {
+    swapKeys,
     offers: [],
     answers: [],
     frames: 0,

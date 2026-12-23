@@ -241,8 +241,8 @@
   물리 위치 그대로다(Ctrl→Control, Alt→Option, Win/Meta→Command). 다만 클라이언트가 Mac이
   아니면 페이지가 보내기 전에 Alt와 Win을 맞바꾼다(Alt→Command, Win→Option, 좌우 유지).
   Mac 클라이언트는 그대로 보낸다. VNC 경로도 같은 규칙이다. 한글은 Mac
-  입력기가 처리한다. Windows의 한/영 키(`code` `Lang1` 또는 `key` `HangulMode`)는 Mac Caps Lock
-  한 번(한/A 전환)으로 보낸다(O3). 모르는 `code`는 버린다. OS가 가로채는 조합(Alt+Tab 등)은
+  입력기가 처리한다. Windows의 한/영 키(`code` `Lang1` 또는 `key` `HangulMode`)와 Mac 클라이언트의
+  Caps Lock은 Control+Space로 보낸다(O3). 모르는 `code`는 버린다. OS가 가로채는 조합(Alt+Tab 등)은
   범위 밖이다.
 - 텍스트 입력 창: `agent`는 `text`로 보내 에이전트가 유니코드 문자 입력 이벤트로 직접 친다(Mac
   클립보드를 건드리지 않는다). 클립보드 동기화(`clipboard`)와는 별개의 경로다. Guacamole 경로는 지금 그대로.
@@ -472,8 +472,9 @@ Serve `:8450`)는 5단계 전까지 건드리지 않는다.
 - O1(확정 2026-10-14): 포인터는 내 기기 포인터.
 - O2: 서버에 보관한 Mac 계정 비밀번호를 언젠가 지울지. 이 작업에서는 지우지 않는다(D9의 VNC 대체
   경로가 쓴다). 지우면 VNC 타일이 동작하지 않으므로 대체 경로를 포기하는 결정이다.
-- O3: 한/영 키를 Mac Caps Lock으로 보내는 것은 Mac의 "Caps Lock으로 ABC 입력 소스 전환" 설정을
-  전제한다. 다른 전환 키를 쓰면 알려 주면 맞춘다.
+- O3(2026-12-23 개정): 한/영 키는 macOS 기본 단축키 "이전 입력 소스 선택"(Control+Space)으로 보낸다.
+  처음 정한 Caps Lock 한 번은 실제 Mac에서 듣지 않았다: 프로그램이 넣은 Caps Lock은 입력 소스를
+  바꾸지 않는다. 에이전트의 `Lang1` 처리(Caps Lock)는 옛 페이지용으로만 남아 있다.
 - O4: 에이전트 갱신마다 오너가 Mac 터미널에서 `install.sh`를 실행하고 관리자 비밀번호를 넣는다
   (root 소유 경로 때문). 대안은 사용자 경로 설치(비밀번호 불필요, 대신 같은 사용자 코드가 허용을
   가로챌 수 있음). 제안: root 경로. 구현·검증 기간의 잦은 갱신은 시험판처럼 사용자 경로의 개발용
