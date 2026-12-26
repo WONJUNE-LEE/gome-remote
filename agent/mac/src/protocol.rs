@@ -1,7 +1,7 @@
 //! The `input` data channel (spec D4): one JSON message per data channel message,
 //! at most 512 bytes (`text`: 8 KiB, `clipboard`: 256 KiB). Anything out of range, malformed or unknown is
 //! dropped, never clamped or guessed at.
-use crate::keymap::{self, KeyAction};
+use crate::keymap;
 use crate::size::{self, Size};
 use serde_json::Value;
 
@@ -43,7 +43,8 @@ pub enum InputMsg {
         dy: i32,
     },
     Key {
-        action: KeyAction,
+        /// The virtual key code.
+        key: u16,
         down: bool,
     },
     Text(String),
@@ -149,7 +150,7 @@ pub fn parse(data: &[u8]) -> Option<InputMsg> {
         }
         "key" => {
             let code = object.get("code")?.as_str().filter(|c| c.len() <= 32)?;
-            Some(InputMsg::Key { action: keymap::lookup(code)?, down: flag(object.get("down")?)? })
+            Some(InputMsg::Key { key: keymap::lookup(code)?, down: flag(object.get("down")?)? })
         }
         "text" => {
             let s = object.get("s")?.as_str()?;
@@ -190,14 +191,7 @@ mod tests {
             Some(InputMsg::Button { button: Button::Right, down: true, x: 0.0, y: 0.5 })
         );
         assert_eq!(p(r#"{"type":"wheel","dx":0,"dy":-120}"#), Some(InputMsg::Wheel { dx: 0, dy: -120 }));
-        assert_eq!(
-            p(r#"{"type":"key","code":"KeyA","down":false}"#),
-            Some(InputMsg::Key { action: KeyAction::Code(0), down: false })
-        );
-        assert_eq!(
-            p(r#"{"type":"key","code":"Lang1","down":true}"#),
-            Some(InputMsg::Key { action: KeyAction::CapsLockTap, down: true })
-        );
+        assert_eq!(p(r#"{"type":"key","code":"KeyA","down":false}"#), Some(InputMsg::Key { key: 0, down: false }));
         assert_eq!(p(r#"{"type":"text","s":"안녕 😀"}"#), Some(InputMsg::Text("안녕 😀".into())));
         assert_eq!(p(r#"{"type":"release"}"#), Some(InputMsg::Release));
         assert_eq!(p(r#"{"type":"size","w":1920,"h":1080}"#), Some(InputMsg::Size(Size { w: 1920, h: 1080 })));

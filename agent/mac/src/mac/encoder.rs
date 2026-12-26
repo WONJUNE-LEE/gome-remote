@@ -51,7 +51,7 @@ static ERROR_LOG: LazyLock<Mutex<LogLimiter>> = LazyLock::new(|| Mutex::new(LogL
 fn log_error(text: &str) {
     let line = ERROR_LOG.lock().ok().and_then(|mut limiter| limiter.line(Instant::now(), text));
     if let Some(line) = line {
-        eprintln!("{line}");
+        crate::log!("{line}");
     }
 }
 
@@ -159,7 +159,7 @@ impl Encoder {
         // Low-latency rate control first; fall back without it if the session cannot be made.
         let refcon = Box::into_raw(Box::new(sink));
         match Self::create(&cfg, refcon, true).or_else(|e| {
-            eprintln!("[enc] {e}; retrying without low-latency rate control");
+            crate::log!("[enc] {e}; retrying without low-latency rate control");
             Self::create(&cfg, refcon, false)
         }) {
             Ok((session, low_latency, max_qp_status)) => {
@@ -172,7 +172,7 @@ impl Encoder {
                         &mut hardware,
                     )
                 };
-                println!(
+                crate::log!(
                     "[enc] session {}x{} fps={} bitrate={}Mbps low_latency={low_latency} hardware={}",
                     cfg.width,
                     cfg.height,
@@ -231,7 +231,7 @@ impl Encoder {
         let set = |key: CFTypeRef, value: CFTypeRef, name: &str| unsafe {
             let status = VTSessionSetProperty(session, key, value);
             if status != 0 {
-                eprintln!("[enc] set {name} failed: OSStatus {status}");
+                crate::log!("[enc] set {name} failed: OSStatus {status}");
             }
             status
         };
@@ -262,10 +262,10 @@ impl Encoder {
             // linked symbol would stop the agent from starting on older systems.
             let key = cf_string("MaxAllowedFrameQP");
             let qp_status = set(key.0, cf_i32(MAX_ALLOWED_FRAME_QP).0, "MaxAllowedFrameQP");
-            println!("[enc] MaxAllowedFrameQP={MAX_ALLOWED_FRAME_QP} OSStatus {qp_status}");
+            crate::log!("[enc] MaxAllowedFrameQP={MAX_ALLOWED_FRAME_QP} OSStatus {qp_status}");
             let status = VTCompressionSessionPrepareToEncodeFrames(session);
             if status != 0 {
-                eprintln!("[enc] PrepareToEncodeFrames: OSStatus {status}");
+                crate::log!("[enc] PrepareToEncodeFrames: OSStatus {status}");
             }
             qp_status
         };
@@ -307,7 +307,7 @@ impl Encoder {
         let status =
             unsafe { VTSessionSetProperty(self.session, kVTCompressionPropertyKey_AverageBitRate, cf_i32(bps).0) };
         if status != 0 {
-            eprintln!("[enc] set AverageBitRate failed: OSStatus {status}");
+            crate::log!("[enc] set AverageBitRate failed: OSStatus {status}");
         }
     }
 

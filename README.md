@@ -289,7 +289,7 @@ Good to know:
   while an operational install exists. Then delete the two entries in System Settings
   yourself; macOS does not let a program do that.
 - **Logs.** `~/Library/Logs/gome-remote-agent.log` holds start-up, permission and
-  session lines, one statistics line every ten seconds while someone watches, and is
+  session lines, one statistics line a minute while someone watches, and is
   emptied when it passes 5 MiB.
 - **Scope.** The main display only, no sound. Text clipboard sync with the desktop app or a
   browser (see "Using it"), and a typed paste at the lock screen (the held text is typed

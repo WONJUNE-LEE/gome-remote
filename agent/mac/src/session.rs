@@ -258,20 +258,20 @@ impl PeerHooks for Hooks {
                     self.core.parts.capture.set_bitrate(next);
                 }
                 if let Err(e) = self.core.parts.capture.resize(size, cap) {
-                    eprintln!("[session] resize failed: {e}");
+                    crate::log!("[session] resize failed: {e}");
                 }
             }
             Some(InputMsg::Clipboard { text, concealed }) => {
                 self.clip().inbound(self.core.board(), &text, concealed);
             }
             Some(InputMsg::ClipboardWatch(on)) => self.clip().watch(self.core.board(), on),
-            Some(InputMsg::Key { action, down }) => {
+            Some(InputMsg::Key { key, down }) => {
                 let mut clip = self.clip();
-                let decision = clip.on_key(self.core.board(), action, down);
+                let decision = clip.on_key(self.core.board(), key, down);
                 // Typing happens here, under the lock that made the decision: the lock state
                 // cannot change between deciding to type and typing.
                 match decision.act {
-                    KeyAct::Inject => self.core.parts.input.handle(InputMsg::Key { action, down }),
+                    KeyAct::Inject => self.core.parts.input.handle(InputMsg::Key { key, down }),
                     KeyAct::Swallow => {}
                     KeyAct::Type(text) => self.core.parts.input.type_keys(&text),
                 }
@@ -293,7 +293,7 @@ impl PeerHooks for Hooks {
             Some(message) => self.core.parts.input.handle(message),
             None => {
                 if data.len() > protocol::MAX_TEXT_MESSAGE {
-                    eprintln!("[clipboard] dropped message ({} bytes)", data.len());
+                    crate::log!("[clipboard] dropped message ({} bytes)", data.len());
                 }
             }
         });

@@ -1,7 +1,7 @@
 //! Clipboard sync between the page and the Mac pasteboard (spec: clipboard-sync design).
 //! This file holds the platform-independent types and the `Board` seam; the state machine
 //! that decides what to send and what to write joins it later.
-use crate::keymap::{modifier_flag, KeyAction};
+use crate::keymap::modifier_flag;
 use crate::protocol;
 use std::time::Duration;
 
@@ -112,7 +112,7 @@ fn skip_log_line(reason: protocol::SkipReason, len: Option<usize>) -> String {
 
 /// Logs one skip (D8) and returns the notice that tells the page.
 fn skip(reason: protocol::SkipReason, len: Option<usize>) -> String {
-    eprintln!("{}", skip_log_line(reason, len));
+    crate::log!("{}", skip_log_line(reason, len));
     protocol::skipped_notice(reason)
 }
 
@@ -237,10 +237,7 @@ impl ClipState {
     }
 
     /// Decides one key event. Only Command+V on a locked console is anything but `Inject`.
-    pub fn on_key(&mut self, board: &dyn Board, action: KeyAction, down: bool) -> KeyDecision {
-        let KeyAction::Code(code) = action else {
-            return KeyDecision::inject();
-        };
+    pub fn on_key(&mut self, board: &dyn Board, code: u16, down: bool) -> KeyDecision {
         if let Some(flag) = modifier_flag(code) {
             if down {
                 self.modifiers |= flag;
@@ -522,7 +519,7 @@ pub(crate) mod tests {
     }
 
     fn key(state: &mut ClipState, board: &FakeBoard, code: u16, down: bool) -> KeyDecision {
-        state.on_key(board, KeyAction::Code(code), down)
+        state.on_key(board, code, down)
     }
 
     /// Locked, with `held` as the client text and Command held.
@@ -856,8 +853,6 @@ pub(crate) mod tests {
         let mut state = ClipState::new();
         key(&mut state, &board, CMD, true);
         assert_eq!(key(&mut state, &board, KEY_V, true), plain);
-        // Caps Lock tap and other keys.
-        assert_eq!(state.on_key(&board, KeyAction::CapsLockTap, true), plain);
     }
 
     #[test]

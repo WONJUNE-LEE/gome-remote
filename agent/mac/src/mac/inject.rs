@@ -4,7 +4,7 @@
 //! the platform-independent `protocol`, `keymap`, `pressed` and `typing` modules.
 use super::ffi::*;
 use super::system;
-use crate::keymap::{self, KeyAction, KEY_CAPS_LOCK};
+use crate::keymap;
 use crate::pressed::{ClickCounter, Pressed};
 use crate::protocol::{Button, InputMsg};
 use crate::typing::{self, TypeStep};
@@ -162,7 +162,7 @@ impl Injector {
     pub fn handle(&self, message: InputMsg) {
         if !system::accessibility_granted() {
             if !self.warned.swap(true, Relaxed) {
-                eprintln!(
+                crate::log!(
                     "[input] Accessibility is not granted: input is ignored until it is allowed and the agent restarts"
                 );
             }
@@ -187,21 +187,13 @@ impl Injector {
                 }
             }
             InputMsg::Wheel { dx, dy } => post_scroll(dx, dy),
-            InputMsg::Key { action: KeyAction::Code(key), down } => {
+            InputMsg::Key { key, down } => {
                 if keymap::modifier_flag(key).is_some() {
                     s.pressed.key(key, down);
                     post_modifier(key, s.pressed.flags());
                 } else {
                     let repeat = s.pressed.key(key, down);
                     post_key(key, down, s.pressed.flags(), repeat);
-                }
-            }
-            InputMsg::Key { action: KeyAction::CapsLockTap, down } => {
-                // One tap per press of the Hangul key: an auto-repeated key-down and the
-                // release do not tap again.
-                if s.pressed.hangul(down) {
-                    post_key(KEY_CAPS_LOCK, true, 0, false);
-                    post_key(KEY_CAPS_LOCK, false, 0, false);
                 }
             }
             InputMsg::Text(text) => {

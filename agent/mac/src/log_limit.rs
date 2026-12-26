@@ -4,17 +4,26 @@ use std::time::{Duration, Instant};
 
 const INTERVAL: Duration = Duration::from_secs(1);
 
-#[derive(Default)]
 pub struct LogLimiter {
+    interval: Duration,
     last: Option<Instant>,
     held: u64,
 }
 
+impl Default for LogLimiter {
+    fn default() -> Self {
+        LogLimiter::every(INTERVAL)
+    }
+}
+
 impl LogLimiter {
+    pub fn every(interval: Duration) -> Self {
+        LogLimiter { interval, last: None, held: 0 }
+    }
     /// `Some(line)`: print this now (`text`, with the count of lines held back since the last
     /// one). `None`: stay quiet.
     pub fn line(&mut self, now: Instant, text: &str) -> Option<String> {
-        if self.last.is_some_and(|last| now.saturating_duration_since(last) < INTERVAL) {
+        if self.last.is_some_and(|last| now.saturating_duration_since(last) < self.interval) {
             self.held += 1;
             return None;
         }

@@ -32,6 +32,10 @@ pub struct BlackDetector {
 }
 
 impl BlackDetector {
+    /// The last frame looked at was black.
+    fn black(&self) -> bool {
+        self.black_since.is_some()
+    }
     /// Call for every frame ScreenCaptureKit delivers.
     pub fn observe(&mut self, now: Instant, black: bool) {
         if black {
@@ -45,7 +49,9 @@ impl BlackDetector {
     }
 }
 
-/// The black-frame check reads a few hundred bytes; once per 250 ms is plenty.
+/// The black-frame check reads a few hundred bytes; once per 250 ms is plenty while there is
+/// something to see. After a black frame every frame is looked at: the next one may be the last
+/// of a screen that then stays still.
 pub const CHECK_EVERY: Duration = Duration::from_millis(250);
 
 /// The evidence of one capture session, and the verdict it leaves behind. `begin` wipes both:
@@ -86,7 +92,8 @@ impl BlackWatch {
     /// frame of a session always is) and returns the sample, or `None` when none was taken
     /// (not due, or no session: a late frame of a stopped stream counts for nothing).
     pub fn frame(&mut self, now: Instant, is_black: impl FnOnce() -> bool) -> Option<bool> {
-        if !self.active || self.last_check.is_some_and(|at| now.saturating_duration_since(at) < CHECK_EVERY) {
+        let recent = self.last_check.is_some_and(|at| now.saturating_duration_since(at) < CHECK_EVERY);
+        if !self.active || (recent && !self.detector.black()) {
             return None;
         }
         self.last_check = Some(now);
@@ -151,6 +158,17 @@ mod tests {
         assert!(d.suspect(t0 + Duration::from_secs(7)), "black_since keeps the first black frame");
         d.observe(t0 + Duration::from_secs(8), false);
         assert!(!d.suspect(t0 + Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn a_picture_right_after_a_black_frame_is_seen_even_if_nothing_follows() {
+        let t0 = Instant::now();
+        let mut w = BlackWatch::default();
+        w.begin();
+        assert_eq!(w.frame(t0, || true), Some(true));
+        assert_eq!(w.frame(t0 + Duration::from_millis(8), || false), Some(false));
+        assert_eq!(w.frame(t0 + Duration::from_millis(16), || true), None, "with a picture, once per interval");
+        assert!(!w.suspect(t0 + Duration::from_secs(60)));
     }
 
     #[test]

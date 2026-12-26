@@ -1,10 +1,10 @@
-//! The `[stats]` line the pipeline prints every ten seconds while someone watches (never per
+//! The `[stats]` line the pipeline prints once a minute while someone watches (never per
 //! frame). The counters run across sessions, so a report starts from their values at the time
 //! it begins and not from zero.
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 
-pub const INTERVAL: Duration = Duration::from_secs(10);
+pub const INTERVAL: Duration = Duration::from_secs(60);
 
 /// What has been sent to the viewer since the process started.
 #[derive(Debug, Default)]
@@ -69,24 +69,24 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_reported_before_ten_seconds() {
+    fn nothing_is_reported_before_a_minute() {
         let t0 = Instant::now();
         let counters = Counters::default();
         let mut report = StatsReport::begin(t0, &counters);
         send(&counters, 600, 2_000);
-        assert_eq!(report.poll(t0 + Duration::from_millis(9_999), &counters), None);
+        assert_eq!(report.poll(t0 + Duration::from_millis(59_999), &counters), None);
     }
 
     #[test]
     fn the_first_report_after_a_session_starts_counts_from_the_counters_current_values() {
         let t0 = Instant::now();
-        // Earlier sessions sent 1 000 frames of 5 000 bytes; this window sends 600 frames of
-        // about 2 083 bytes (1.25 MB) in 10 s.
+        // Earlier sessions sent 1 000 frames of 5 000 bytes; this window sends 3 600 frames of
+        // about 2 083 bytes (7.5 MB) in a minute.
         let counters = Counters::default();
         send(&counters, 1_000, 5_000);
         let mut report = StatsReport::begin(t0, &counters);
-        send(&counters, 600, 2_083);
-        let line = report.poll(t0 + Duration::from_secs(10), &counters).unwrap();
+        send(&counters, 3_600, 2_083);
+        let line = report.poll(t0 + Duration::from_secs(60), &counters).unwrap();
         assert_eq!(line, "[stats] sent_fps=60.0 kbps=1000");
     }
 
@@ -95,13 +95,13 @@ mod tests {
         let t0 = Instant::now();
         let counters = Counters::default();
         let mut report = StatsReport::begin(t0, &counters);
-        send(&counters, 600, 2_083);
-        let t1 = t0 + Duration::from_secs(10);
+        send(&counters, 3_600, 2_083);
+        let t1 = t0 + Duration::from_secs(60);
         assert!(report.poll(t1, &counters).is_some());
-        send(&counters, 300, 2_083);
-        assert_eq!(report.poll(t1 + Duration::from_secs(5), &counters), None);
-        send(&counters, 300, 2_083);
-        let line = report.poll(t1 + Duration::from_secs(10), &counters).unwrap();
+        send(&counters, 1_800, 2_083);
+        assert_eq!(report.poll(t1 + Duration::from_secs(30), &counters), None);
+        send(&counters, 1_800, 2_083);
+        let line = report.poll(t1 + Duration::from_secs(60), &counters).unwrap();
         assert_eq!(line, "[stats] sent_fps=60.0 kbps=1000", "only the second window's frames and bytes");
     }
 }

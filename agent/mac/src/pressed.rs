@@ -9,7 +9,6 @@ use std::time::{Duration, Instant};
 pub struct Pressed {
     keys: Vec<u16>,
     buttons: Vec<Button>,
-    hangul_down: bool,
 }
 
 impl Pressed {
@@ -38,14 +37,6 @@ impl Pressed {
             _ => false,
         }
     }
-    /// Records a transition of the Hangul key (sent as one Caps Lock tap). Returns true only
-    /// for the key-down that starts a press: an auto-repeated key-down while the key is held
-    /// must not tap again, or the input source would flip back and forth.
-    pub fn hangul(&mut self, down: bool) -> bool {
-        let first = down && !self.hangul_down;
-        self.hangul_down = down;
-        first
-    }
     pub fn is_key_down(&self, key: u16) -> bool {
         self.keys.contains(&key)
     }
@@ -59,7 +50,6 @@ impl Pressed {
     /// Empties the set and returns what was down: keys in the order they were pressed
     /// (released in reverse) and buttons.
     pub fn drain(&mut self) -> (Vec<u16>, Vec<Button>) {
-        self.hangul_down = false;
         let mut keys = std::mem::take(&mut self.keys);
         keys.reverse();
         (keys, std::mem::take(&mut self.buttons))
@@ -124,24 +114,6 @@ mod tests {
         assert!(!p.is_key_down(5));
         p.key(0, false);
         assert!(!p.is_key_down(0));
-    }
-
-    #[test]
-    // Controller ruling: a held Hangul key auto-repeats key-downs, and each one would toggle
-    // the input source again.
-    fn the_hangul_key_taps_on_the_first_key_down_only() {
-        let mut p = Pressed::default();
-        assert!(p.hangul(true), "first key-down taps");
-        assert!(!p.hangul(true), "auto-repeat does not tap");
-        assert!(!p.hangul(true), "nor the next one");
-        assert!(!p.hangul(false), "key-up never taps");
-        assert!(p.hangul(true), "a new press taps again");
-        assert!(!p.hangul(false));
-        assert!(!p.hangul(false), "a stray key-up taps nothing");
-        assert!(p.hangul(true));
-        p.drain();
-        assert!(p.hangul(true), "release-all forgets a held Hangul key");
-        assert!(p.drain().0.is_empty(), "the Hangul key is never posted as a held key");
     }
 
     #[test]

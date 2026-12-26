@@ -22,7 +22,7 @@ impl WakeLock {
             let mut id = 0u32;
             let status = IOPMAssertionCreateWithName(kind.0, LEVEL_ON, reason.0, &mut id);
             if status != 0 {
-                eprintln!("[system] IOPMAssertionCreateWithName: {status}");
+                crate::log!("[system] IOPMAssertionCreateWithName: {status}");
             }
             WakeLock { id }
         }

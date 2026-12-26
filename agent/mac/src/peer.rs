@@ -250,7 +250,7 @@ fn set_socket_buffers(socket: &UdpSocket, bytes: usize) {
             )
         };
         if rc != 0 {
-            eprintln!("[peer] setsockopt({option}) failed: {}", std::io::Error::last_os_error());
+            crate::log!("[peer] setsockopt({option}) failed: {}", std::io::Error::last_os_error());
         }
     }
 }
@@ -332,7 +332,7 @@ pub fn accept(
         let signals = Signals::production(&thread_alive, &repair, &thread_replaced);
         let sending = Sending { path, backlog };
         if let Err(e) = run(rtc, sending, socket, local, rx, text_rx, signals, hooks.as_ref()) {
-            eprintln!("[peer] ended with error: {e:?}");
+            crate::log!("[peer] ended with error: {e:?}");
         }
     });
     Ok((answer_sdp, handle))
@@ -346,7 +346,7 @@ impl Drop for ReleaseOnDrop {
     fn drop(&mut self) {
         self.alive.store(false, Relaxed);
         self.hooks.closed();
-        println!("[peer] closed");
+        crate::log!("[peer] closed");
     }
 }
 
@@ -404,7 +404,7 @@ fn handle_estimate(
         estimator.restart(verdict.bps);
         let note = format!("[peer] bandwidth estimate {bps} bps restarted at {}", verdict.bps);
         if let Some(line) = restart_log.line(Instant::now(), &note) {
-            println!("{line}");
+            crate::log!("{line}");
         }
     }
 }
@@ -442,7 +442,7 @@ fn send_to_page(rtc: &mut Rtc, channel: Option<ChannelId>, text: &str, write_log
     if !matches!(written, Some(Ok(true))) {
         let note = format!("[peer] data channel write failed ({} bytes)", text.len());
         if let Some(line) = write_log.line(Instant::now(), &note) {
-            eprintln!("{line}");
+            crate::log!("{line}");
         }
     }
 }
@@ -477,8 +477,9 @@ fn run(
     let mut believed = 0;
     let mut silence = Silence::default();
     // A socket that fails does so for every packet: a line a second, not a line per packet.
-    let (mut send_log, mut write_log, mut restart_log) =
-        (LogLimiter::default(), LogLimiter::default(), LogLimiter::default());
+    let (mut send_log, mut write_log) = (LogLimiter::default(), LogLimiter::default());
+    // On a still screen the estimate sinks and is restarted every few seconds.
+    let mut restart_log = LogLimiter::every(Duration::from_secs(600));
     loop {
         if repair_due(repair) {
             hooks.request_keyframe();
@@ -493,14 +494,14 @@ fn run(
                 Output::Transmit(t) => {
                     if let Err(e) = socket.send_to(&t.contents, t.destination) {
                         if let Some(line) = send_log.line(Instant::now(), &format!("[peer] send_to error: {e}")) {
-                            eprintln!("{line}");
+                            crate::log!("{line}");
                         }
                     }
                 }
                 Output::Event(event) => match event {
                     Event::IceConnectionStateChange(IceConnectionState::Disconnected) => return Ok(()),
                     Event::Connected => {
-                        println!("[peer] connected");
+                        crate::log!("[peer] connected");
                         connected = true;
                         hooks.request_keyframe();
                     }
@@ -525,7 +526,7 @@ fn run(
                             let verdict = sending.path.judge(now, bps, loss);
                             if verdict.bps < believed {
                                 // At most a few lines a second, and only while the path is slow.
-                                println!(
+                                crate::log!(
                                     "[peer] the path is slower: {believed} to {} bps, loss {:.0} %, round trip {:?} (best {:?})",
                                     verdict.bps,
                                     loss * 100.0,
@@ -566,11 +567,11 @@ fn run(
             return Ok(());
         }
         if idle_expired(idle_limit, last_rx, Instant::now()) {
-            println!("[peer] idle for {idle_limit:?}, closing");
+            crate::log!("[peer] idle for {idle_limit:?}, closing");
             return Ok(());
         }
         if silence.release_due(release_after, last_rx, Instant::now()) {
-            println!("[peer] nothing from the page for {release_after:?}, releasing its keys");
+            crate::log!("[peer] nothing from the page for {release_after:?}, releasing its keys");
             hooks.silent();
         }
         let wait = timeout.saturating_duration_since(Instant::now()).min(Duration::from_millis(200));
@@ -597,7 +598,7 @@ fn run(
                         Ok(_) => sent_key |= key,
                         Err(e) => {
                             if let Some(line) = write_log.line(Instant::now(), &format!("[peer] write error: {e:?}")) {
-                                eprintln!("{line}");
+                                crate::log!("{line}");
                             }
                         }
                     }
@@ -1032,7 +1033,7 @@ pub(crate) mod tests {
                         Signals { alive: &alive, repair: &repair, replaced: &replaced, idle_limit, release_after };
                     let result = run(agent, sending, sender, local, rx, text_rx, signals, hooks.as_ref());
                     if let Err(e) = result {
-                        eprintln!("[test peer] ended with error: {e:?}");
+                        crate::log!("[test peer] ended with error: {e:?}");
                     }
                     hooks.closed();
                 })

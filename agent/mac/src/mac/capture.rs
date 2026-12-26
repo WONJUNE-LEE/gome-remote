@@ -17,7 +17,7 @@ use objc2_screen_capture_kit::{
 };
 use std::ffi::c_void;
 use std::sync::mpsc::channel;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// `width` and `height` are the stream size; the frames delivered may be larger (the display's
@@ -68,7 +68,7 @@ define_class!(
     unsafe impl SCStreamDelegate for StreamOutput {
         #[unsafe(method(stream:didStopWithError:))]
         unsafe fn did_stop(&self, _stream: &SCStream, error: &NSError) {
-            println!(
+            crate::log!(
                 "[capture] stopped by the system: {} (domain {}, code {})",
                 error.localizedDescription(),
                 error.domain(),
@@ -104,6 +104,8 @@ pub type StartFn = Arc<dyn Fn(CaptureConfig, FrameFn, StopFn) -> Result<Box<dyn 
 /// A running capture. Dropping it without `stop` leaves the stream running.
 pub struct Capture {
     stream: Retained<SCStream>,
+    /// What ScreenCaptureKit was last given.
+    applied: Mutex<Request>,
     _output: Retained<StreamOutput>,
     _queue: dispatch2::DispatchRetained<DispatchQueue>,
     display_is_main: bool,
@@ -111,16 +113,22 @@ pub struct Capture {
 unsafe impl Send for Capture {}
 unsafe impl Sync for Capture {}
 
-fn configuration(cfg: &CaptureConfig) -> Retained<SCStreamConfiguration> {
+/// The part of the configuration that changes: the size of the captured frames and their rate.
+type Request = (Size, i32);
+
+fn request(cfg: &CaptureConfig) -> Request {
+    // Smaller than the display: capture its real pixels, the pipeline scales (size::capture_size).
+    let stream = Size { w: cfg.width as u32, h: cfg.height as u32 };
+    (capture_size(stream, super::system::native_pixels()), cfg.fps)
+}
+
+fn configuration(cfg: &CaptureConfig, (captured, fps): Request) -> Retained<SCStreamConfiguration> {
     unsafe {
         let conf = SCStreamConfiguration::new();
-        // Smaller than the display: capture its real pixels, the pipeline scales (size::capture_size).
-        let stream = Size { w: cfg.width as u32, h: cfg.height as u32 };
-        let captured = capture_size(stream, super::system::native_pixels());
         conf.setWidth(captured.w as usize);
         conf.setHeight(captured.h as usize);
         // A tenth under the interval: a refresh that comes a little early is not passed over.
-        let interval = CMTime { value: 9, timescale: cfg.fps * 10, flags: CMTimeFlags::Valid, epoch: 0 };
+        let interval = CMTime { value: 9, timescale: fps * 10, flags: CMTimeFlags::Valid, epoch: 0 };
         conf.setMinimumFrameInterval(interval);
         conf.setPixelFormat(0x34323076); // '420v' NV12, video range
         conf.setShowsCursor(false);
@@ -174,7 +182,8 @@ pub fn start(cfg: CaptureConfig, on_frame: FrameFn, on_stop: StopFn) -> Result<B
         let filter = SCContentFilter::initWithDisplay_excludingWindows(SCContentFilter::alloc(), &display, &excluded);
         let output = StreamOutput::alloc().set_ivars(Ivars { on_frame, on_stop });
         let output: Retained<StreamOutput> = msg_send![super(output), init];
-        let conf = configuration(&cfg);
+        let wanted = request(&cfg);
+        let conf = configuration(&cfg, wanted);
         let stream = SCStream::initWithFilter_configuration_delegate(
             SCStream::alloc(),
             &filter,
@@ -195,7 +204,8 @@ pub fn start(cfg: CaptureConfig, on_frame: FrameFn, on_stop: StopFn) -> Result<B
             let _ = started_tx.send(if error.is_null() { Ok(()) } else { Err(describe(error)) });
         });
         stream.startCaptureWithCompletionHandler(Some(&started));
-        let capture = Box::new(Capture { stream, _output: output, _queue: queue, display_is_main });
+        let capture =
+            Box::new(Capture { stream, applied: Mutex::new(wanted), _output: output, _queue: queue, display_is_main });
         match started_rx.recv_timeout(Duration::from_secs(20)) {
             Ok(Ok(())) => {}
             Ok(Err(e)) => {
@@ -208,19 +218,26 @@ pub fn start(cfg: CaptureConfig, on_frame: FrameFn, on_stop: StopFn) -> Result<B
                 return Err(format!("startCapture: {e}"));
             }
         }
-        println!("[capture] started {}x{}@{} {}", cfg.width, cfg.height, cfg.fps, describe_configuration(&conf));
+        crate::log!("[capture] started {}x{}@{} {}", cfg.width, cfg.height, cfg.fps, describe_configuration(&conf));
         Ok(capture)
     }
 }
 
 impl Stream for Capture {
     fn update(&self, cfg: &CaptureConfig) -> Result<(), String> {
+        let wanted = request(cfg);
+        let mut applied = self.applied.lock().unwrap();
+        if *applied == wanted {
+            return Ok(()); // only the pipeline's scaling changes, and nobody has to wait for that
+        }
         let (tx, rx) = channel::<Result<(), String>>();
         let done = RcBlock::new(move |error: *mut NSError| {
             let _ = tx.send(if error.is_null() { Ok(()) } else { Err(describe(error)) });
         });
-        unsafe { self.stream.updateConfiguration_completionHandler(&configuration(cfg), Some(&done)) };
-        rx.recv_timeout(Duration::from_secs(5)).map_err(|e| format!("updateConfiguration: {e}"))?
+        unsafe { self.stream.updateConfiguration_completionHandler(&configuration(cfg, wanted), Some(&done)) };
+        rx.recv_timeout(Duration::from_secs(5)).map_err(|e| format!("updateConfiguration: {e}"))??;
+        *applied = wanted;
+        Ok(())
     }
 
     fn stop(self: Box<Self>) {
@@ -230,7 +247,7 @@ impl Stream for Capture {
         });
         unsafe { self.stream.stopCaptureWithCompletionHandler(Some(&done)) };
         let _ = rx.recv_timeout(Duration::from_secs(5));
-        println!("[capture] stopped (main display: {})", self.display_is_main);
+        crate::log!("[capture] stopped (main display: {})", self.display_is_main);
     }
 }
 

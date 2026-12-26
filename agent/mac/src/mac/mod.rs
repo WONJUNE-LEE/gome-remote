@@ -57,7 +57,7 @@ fn load_token(paths: &Paths, user_uid: u32) -> Result<String, String> {
 
 pub fn run() {
     let refuse = |message: String| -> ! {
-        eprintln!("gome-remote-agent refused to start: {message}");
+        crate::log!("gome-remote-agent refused to start: {message}");
         std::process::exit(2)
     };
     let home = paths::home_dir().unwrap_or_else(|| refuse("no home directory".into()));
@@ -66,7 +66,11 @@ pub fn run() {
     let config = load_config(&paths, user_uid).unwrap_or_else(|e| refuse(e));
     let token = load_token(&paths, user_uid).unwrap_or_else(|e| refuse(e));
 
-    println!("[perm] screen={} accessibility={}", system::screen_recording_granted(), system::accessibility_granted());
+    crate::log!(
+        "[perm] screen={} accessibility={}",
+        system::screen_recording_granted(),
+        system::accessibility_granted()
+    );
     if !system::screen_recording_granted() || !system::accessibility_granted() {
         // Registers the binary in System Settings; the status keeps saying "permission" until allowed.
         system::prompt_for_permissions();
@@ -84,7 +88,7 @@ pub fn run() {
     let router = Arc::new(Router::new(guard, backend));
     std::thread::spawn(move || {
         let Err(e) = http::serve(address, router);
-        eprintln!("gome-remote-agent: {e:#}");
+        crate::log!("gome-remote-agent: {e:#}");
         std::process::exit(4);
     });
     // ScreenCaptureKit and the event posting want a live main run loop.

@@ -18,7 +18,7 @@ pub(super) fn stop_if_idle(core: &Core, on: &mut bool) {
     if *on && core.slot.is_empty() {
         core.parts.capture.stop();
         *on = false;
-        println!("[session] ended; capture stopped");
+        crate::log!("[session] ended; capture stopped");
     }
 }
 
@@ -60,7 +60,7 @@ pub(super) fn begin_capture(core: &Core, hooks: &Hooks, id: u64, peer: &PeerHand
     *on = true;
     let result = core.parts.capture.start(size, bitrate, hooks.target(peer));
     if let Err(e) = result {
-        eprintln!("[session] capture did not start: {e}");
+        crate::log!("[session] capture did not start: {e}");
         peer.close();
         end_session(core, hooks, id, &mut on);
         return;
@@ -96,7 +96,7 @@ fn after_start(core: &Core, hooks: &Hooks, id: u64, started: (Size, u32), on: &m
             if latest == applied {
                 break;
             }
-            core.parts.capture.resize(latest, bitrate_cap(latest)).unwrap_or_else(|e| eprintln!("[session] {e}"));
+            core.parts.capture.resize(latest, bitrate_cap(latest)).unwrap_or_else(|e| crate::log!("[session] {e}"));
             applied = latest;
         }
         let current = hooks.controller.lock().unwrap().current();
@@ -155,17 +155,17 @@ fn restart_capture(hooks: &Hooks) {
     let (size, bitrate, n) = match plan {
         Restart::Skip => return,
         Restart::GiveUp(why) => {
-            eprintln!("[session] the system stopped the capture; giving up: {why}");
+            crate::log!("[session] the system stopped the capture; giving up: {why}");
             peer.close();
             end_session(core, hooks, id, &mut on);
             return;
         }
         Restart::Go(size, bitrate, n) => (size, bitrate, n),
     };
-    println!("[session] the system stopped the capture; restarting at {}x{} ({n}/{RESTARTS_MAX})", size.w, size.h);
+    crate::log!("[session] the system stopped the capture; restarting at {}x{} ({n}/{RESTARTS_MAX})", size.w, size.h);
     *on = true;
     if let Err(e) = core.parts.capture.start(size, bitrate, hooks.target(peer)) {
-        eprintln!("[session] the system stopped the capture; giving up: it did not restart: {e}");
+        crate::log!("[session] the system stopped the capture; giving up: it did not restart: {e}");
         peer.close();
         end_session(core, hooks, id, &mut on);
         return;
