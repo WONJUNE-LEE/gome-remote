@@ -62,6 +62,7 @@ test("the page understands exactly the agent's notices of the contract", () => {
     assert.deepEqual(plain(parseAgentMessage(JSON.stringify(sample))), sample);
   assert.deepEqual([...new Set(fixture.notice.map((n) => n.type))].sort(), [
     "clipboard",
+    "clipboard-other",
     "clipboard-skipped",
     "lock",
     "replaced",

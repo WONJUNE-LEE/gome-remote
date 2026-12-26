@@ -26,22 +26,32 @@ export function noContent(res) {
   res.end();
 }
 
-// The request's JSON object. Bodies are never logged.
-export async function readObject(req, limit = 8192) {
-  if (!req.headers["content-type"]?.startsWith("application/json"))
-    throw new Refusal(415, "JSON required.");
+// The request's body. Bodies are never logged.
+export async function readBody(req, limit) {
   let size = 0;
   const chunks = [];
-  let value;
   try {
     for await (const chunk of req) {
       size += chunk.length;
       if (size > limit) throw new Refusal(413, "Request too large.");
       chunks.push(chunk);
     }
-    value = JSON.parse(Buffer.concat(chunks).toString("utf8"));
   } catch (error) {
     throw error instanceof Refusal ? error : badInput();
+  }
+  return Buffer.concat(chunks);
+}
+
+// The request's JSON object.
+export async function readObject(req, limit = 8192) {
+  if (!req.headers["content-type"]?.startsWith("application/json"))
+    throw new Refusal(415, "JSON required.");
+  const body = await readBody(req, limit);
+  let value;
+  try {
+    value = JSON.parse(body.toString("utf8"));
+  } catch {
+    throw badInput();
   }
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw badInput();

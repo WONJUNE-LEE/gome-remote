@@ -1,0 +1,150 @@
+#!/usr/bin/python3
+"""Receives one batch of files for the GNOME desktop of this user and puts it on the clipboard.
+
+The gateway starts it, here or over ssh (`filesCommand` of the target), and talks to it over
+standard input and output. Every request is one line of JSON and gets one line back,
+{"ok": true} or {"error": "space" | "failed"}:
+
+  {"op": "put", "size": N}  followed by N bytes, a frame: one line of JSON
+                            {"path": ["dir", "name"], "offset": 0, "mtime": 1700000000}
+                            (or {"path": [...], "dir": true}) and the bytes of the file
+  {"op": "paste"}           the batch is complete: it becomes the clipboard
+
+Input that ends before "paste" removes the batch. After it the program lives as long as the
+clipboard is its own: GNOME asks it for the data at every paste.
+"""
+import errno
+import json
+import os
+import shutil
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "gome-remote/files"
+# An older batch may still be being copied by a file manager that long.
+KEEP_SECONDS = 3600
+MUTTER = "org.gnome.Mutter.RemoteDesktop"
+
+
+def target(batch: Path, parts) -> Path:
+    if not isinstance(parts, list) or not parts:
+        raise ValueError("path")
+    for part in parts:
+        if not isinstance(part, str) or part in ("", ".", "..") or "/" in part or "\0" in part:
+            raise ValueError("path")
+    return batch.joinpath(*parts)
+
+
+def put(batch: Path, frame: bytes) -> None:
+    head, _, data = frame.partition(b"\n")
+    head = json.loads(head)
+    path = target(batch, head["path"])
+    if head.get("dir") is True:
+        path.mkdir(parents=True, exist_ok=True)
+        return
+    offset = int(head["offset"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "ab" if offset else "xb") as file:
+        if file.tell() != offset:
+            raise ValueError("offset")
+        file.write(data)
+    if "mtime" in head:
+        os.utime(path, (time.time(), int(head["mtime"])))
+
+
+def tidy(batch: Path) -> None:
+    for other in batch.parent.iterdir():
+        if other != batch and other.stat().st_mtime < time.time() - KEEP_SECONDS:
+            shutil.rmtree(other, ignore_errors=True)
+
+
+class Clipboard:
+    """The selection of a mutter remote desktop session, which needs no window and no focus."""
+
+    def __init__(self, files):
+        from gi.repository import Gio, GLib
+
+        self.GLib = GLib
+        uris = [file.as_uri() for file in files]
+        self.data = {
+            "x-special/gnome-copied-files": "\n".join(["copy", *uris]).encode(),
+            "text/uri-list": "".join(f"{uri}\r\n" for uri in uris).encode(),
+        }
+        self.owner = False
+        self.loop = GLib.MainLoop()
+        self.bus = Gio.bus_get_sync(Gio.BusType.SESSION)
+        (self.path,) = self.call("/org/gnome/Mutter/RemoteDesktop", MUTTER, "CreateSession")
+        self.bus.signal_subscribe(
+            MUTTER, f"{MUTTER}.Session", None, self.path, None, 0, self.signal
+        )
+        self.session("EnableClipboard", "(a{sv})", {})
+        self.session("SetSelection", "(a{sv})", {"mime-types": GLib.Variant("as", [*self.data])})
+
+    def call(self, path, interface, method, args=None):
+        return self.bus.call_sync(MUTTER, path, interface, method, args, None, 0, 10_000).unpack()
+
+    def session(self, method, signature, *args):
+        return self.call(
+            self.path, f"{MUTTER}.Session", method, self.GLib.Variant(signature, args)
+        )
+
+    def signal(self, _bus, _sender, _path, _interface, name, params):
+        if name == "SelectionTransfer":
+            self.transfer(*params.unpack())
+        elif name == "SelectionOwnerChanged":
+            # The first signals tell of the owner before this one.
+            owner = params.unpack()[0].get("session-is-owner") is True
+            if self.owner and not owner:
+                self.loop.quit()
+            self.owner = owner
+        elif name == "Closed":
+            self.loop.quit()
+
+    def transfer(self, mime, serial):
+        done = False
+        try:
+            reply, fds = self.bus.call_with_unix_fd_list_sync(
+                MUTTER, self.path, f"{MUTTER}.Session", "SelectionWrite",
+                self.GLib.Variant("(u)", (serial,)), None, 0, 10_000, None,
+            )
+            with open(fds.get(reply.unpack()[0]), "wb") as pipe:
+                pipe.write(self.data[mime])
+            done = True
+        except (OSError, KeyError, self.GLib.Error) as error:
+            print(f"clipboard: {error}", file=sys.stderr)
+        self.session("SelectionWriteDone", "(ub)", serial, done)
+
+
+def main() -> None:
+    os.umask(0o077)
+    ROOT.mkdir(parents=True, exist_ok=True)
+    os.environ.setdefault("DBUS_SESSION_BUS_ADDRESS", f"unix:path=/run/user/{os.getuid()}/bus")
+    batch = ROOT / f"{time.time_ns()}-{os.getpid()}"
+    batch.mkdir()
+    requests, replies = sys.stdin.buffer, sys.stdout
+    clipboard = None
+    try:
+        while clipboard is None and (line := requests.readline()):
+            request = json.loads(line)
+            answer = {"ok": True}
+            try:
+                if request["op"] == "put":
+                    put(batch, requests.read(request["size"]))
+                else:
+                    clipboard = Clipboard(sorted(batch.iterdir()))
+                    tidy(batch)
+            except Exception as error:
+                print(f"{request['op']}: {error}", file=sys.stderr)
+                full = isinstance(error, OSError) and error.errno in (errno.ENOSPC, errno.EDQUOT)
+                answer = {"error": "space" if full else "failed"}
+            print(json.dumps(answer), file=replies, flush=True)
+    finally:
+        if clipboard is None:
+            shutil.rmtree(batch, ignore_errors=True)
+    if clipboard:
+        clipboard.loop.run()
+
+
+if __name__ == "__main__":
+    main()

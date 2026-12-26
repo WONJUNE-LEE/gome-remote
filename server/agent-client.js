@@ -3,11 +3,13 @@ import http from "node:http";
 // The gateway's side of the Mac agent's HTTP interface (agent/mac, spec D2, D5, D7):
 //   GET  /v1/status    -> {screen, accessibility, display, locked, lastCaptureAt, version}
 //   POST /v1/sessions  -> {width, height, sdp} in, {sdp} out
+//   PUT, POST, DELETE /v1/files/<batch> -> a frame of a paste, its end, its cancellation
 // Both carry the target's bearer token. Only enumerations from the status ever leave this
 // module; nothing the agent says is forwarded as text.
 export const STATUS_TIMEOUT_MS = 2_000;
 export const STATUS_TTL_MS = 10_000;
 export const SESSION_TIMEOUT_MS = 10_000;
+export const FILES_TIMEOUT_MS = 35_000;
 const MAX_RESPONSE_BYTES = 128 * 1024;
 
 // kind "rejected": the agent refuses for a state reason, `code` is "permission".
@@ -58,7 +60,8 @@ export function normaliseStatus(raw) {
 // on the deadline, or on an oversized answer.
 function exchange({ host, port }, { method, path, token, body, timeoutMs }) {
   return new Promise((resolve, reject) => {
-    const payload = body === undefined ? undefined : JSON.stringify(body);
+    const raw = Buffer.isBuffer(body);
+    const payload = body === undefined || raw ? body : JSON.stringify(body);
     const req = http.request(
       {
         host,
@@ -72,7 +75,9 @@ function exchange({ host, port }, { method, path, token, body, timeoutMs }) {
           ...(payload === undefined
             ? {}
             : {
-                "Content-Type": "application/json",
+                "Content-Type": raw
+                  ? "application/octet-stream"
+                  : "application/json",
                 "Content-Length": Buffer.byteLength(payload),
               }),
         },
@@ -158,6 +163,26 @@ export function createAgentClient({
       });
       pending.set(target.id, { token, promise });
       return promise;
+    },
+
+    // One step of a paste. Resolves to undefined, or to why it did not work: "space",
+    // "failed", "unavailable", or "outdated" for an agent from before 0.2.6.
+    async files(target, token, method, batch, frame) {
+      let res;
+      try {
+        res = await request(address(target), {
+          method,
+          path: `/v1/files/${batch}`,
+          token,
+          body: frame ?? Buffer.alloc(0),
+          timeoutMs: FILES_TIMEOUT_MS,
+        });
+      } catch {
+        return "unavailable";
+      }
+      if (res.status === 200) return undefined;
+      if (res.status === 401) rejectedToken(target);
+      return { 404: "outdated", 507: "space" }[res.status] ?? "failed";
     },
 
     // Relays an offer; resolves the answer SDP or throws an AgentError.

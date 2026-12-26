@@ -93,6 +93,7 @@ document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
   <section id="session" class="session" hidden>
     <div id="viewport" class="viewport">
       <div id="notice" class="notice" role="status" hidden></div>
+      <div id="file-progress" class="file-progress" hidden><span id="file-progress-text" role="status"></span><progress id="file-progress-bar" max="1" aria-label="보낸 양"></progress><button id="file-cancel">취소</button></div>
       <div id="overlay" class="overlay" tabindex="-1">
         <h2 id="overlay-title"></h2>
         <div id="overlay-spinner" class="overlay-progress" role="status"><span class="spinner small"></span><span>원격 화면을 여는 중입니다</span></div>
@@ -197,6 +198,13 @@ export function showNotice(text: string) {
   el("notice").textContent = text;
   el("notice").hidden = false;
   noticeTimer = setTimeout(hideNotice, NOTICE_MS);
+}
+
+// The files on their way to the remote computer; without a text the last one stays.
+export function showFileProgress(text?: string, fraction?: number) {
+  el("file-progress").hidden = fraction === undefined;
+  if (text) el("file-progress-text").textContent = text;
+  el<HTMLProgressElement>("file-progress-bar").value = fraction ?? 0;
 }
 
 // A message at the bottom of the list, with a 다시 연결 button when `reconnect` is given.

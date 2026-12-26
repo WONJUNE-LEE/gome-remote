@@ -6,7 +6,9 @@ use crate::mac::system;
 use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::{AnyClass, NSObject};
 use objc2::{msg_send, sel};
-use objc2_foundation::{NSArray, NSData, NSString};
+use objc2_foundation::{NSArray, NSData, NSString, NSURL};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicI64, Ordering::SeqCst};
 
 // NSPasteboard lives in AppKit; linking it makes the class resolvable by name.
 #[link(name = "AppKit", kind = "framework")]
@@ -20,6 +22,8 @@ const ACCESS_ALWAYS_DENY: isize = 3;
 
 pub struct Pasteboard {
     board: Retained<NSObject>,
+    /// The change count of the last `write_files`.
+    pasted: AtomicI64,
     /// A test pasteboard is released globally when dropped.
     #[cfg(test)]
     unique: bool,
@@ -39,6 +43,7 @@ impl Pasteboard {
         let board: Retained<NSObject> = autoreleasepool(|_| unsafe { msg_send![class(), generalPasteboard] });
         Pasteboard {
             board,
+            pasted: AtomicI64::new(-1),
             #[cfg(test)]
             unique: false,
         }
@@ -48,7 +53,7 @@ impl Pasteboard {
     #[cfg(test)]
     pub fn unique() -> Pasteboard {
         let board: Retained<NSObject> = autoreleasepool(|_| unsafe { msg_send![class(), pasteboardWithUniqueName] });
-        Pasteboard { board, unique: true }
+        Pasteboard { board, pasted: AtomicI64::new(-1), unique: true }
     }
 
     /// Replaces the contents with a type that is not text.
@@ -128,6 +133,28 @@ impl Board for Pasteboard {
         self.change_count()
     }
 
+    fn write_files(&self, files: &[PathBuf]) -> bool {
+        autoreleasepool(|_| {
+            let urls: Vec<Retained<NSURL>> = files
+                .iter()
+                .filter_map(|file| Some(NSURL::fileURLWithPath(&NSString::from_str(file.to_str()?))))
+                .collect();
+            if urls.is_empty() || urls.len() != files.len() {
+                return false;
+            }
+            let urls = NSArray::from_retained_slice(&urls);
+            unsafe {
+                let count: isize = msg_send![&*self.board, prepareForNewContentsWithOptions: CURRENT_HOST_ONLY];
+                self.pasted.store(count as i64, SeqCst);
+                msg_send![&*self.board, writeObjects: &*urls]
+            }
+        })
+    }
+
+    fn holds_pasted_files(&self) -> bool {
+        self.pasted.load(SeqCst) == self.change_count()
+    }
+
     fn console_locked(&self) -> bool {
         system::console_locked()
     }
@@ -162,6 +189,24 @@ mod tests {
         let b = Pasteboard::unique();
         b.declare_only_non_text();
         assert_eq!(b.read(), PasteRead::NoText);
+    }
+
+    #[test]
+    fn files_are_what_finder_reads_and_no_text_for_the_page() {
+        let b = Pasteboard::unique();
+        let files = [PathBuf::from("/private/tmp/보고서 1.txt"), PathBuf::from("/private/tmp/폴더")];
+        assert!(b.write_files(&files));
+        assert_eq!(b.read(), PasteRead::NoText);
+        // The list of paths older programs ask for is derived from the URLs, with Hangul taken
+        // apart, which names the same file.
+        let ty = NSString::from_str("NSFilenamesPboardType");
+        let paths: Option<Retained<NSArray<NSString>>> = unsafe { msg_send![&*b.board, propertyListForType: &*ty] };
+        let whole = |p: Retained<NSString>| p.precomposedStringWithCanonicalMapping().to_string().into();
+        let paths: Vec<PathBuf> = paths.unwrap().iter().map(whole).collect();
+        assert_eq!(paths, files);
+        assert!(b.holds_pasted_files() && !b.write_files(&[]));
+        b.declare_only_non_text();
+        assert!(!b.holds_pasted_files());
     }
 
     /// `IOConsoleLocked` as `ioreg` prints it on the I/O Registry root; absent means false.

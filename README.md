@@ -322,6 +322,30 @@ entry with its Tailscale address and no `profile`. One without a monitor (tested
   `$nrconf{override_rc}{qr(^gnome-headless-session@)} = 0;` in a file under
   `/etc/needrestart/conf.d/`, and `Restart=always` to the unit's drop-in.
 
+### Pasting files into Ubuntu
+
+`guacd` carries text only, so files copied on your device reach an Ubuntu desktop through a
+small program there, `agent/linux/gome-remote-files`. The gateway starts it when files are
+pasted, over ssh for another computer; it opens no port and does not stay running. It needs
+`python3-gi`, which Ubuntu's desktop has, and is tested with GNOME 50 (Ubuntu 26.04). Copy it to
+each Ubuntu desktop, owned by the user whose desktop it is:
+
+```sh
+install -Dm755 agent/linux/gome-remote-files ~/.local/bin/gome-remote-files
+```
+
+Then give the target a `filesCommand` in `gateway.json`, the program and its arguments, and
+restart the gateway:
+
+```json
+"filesCommand": ["/home/user/.local/bin/gome-remote-files"]
+"filesCommand": ["ssh", "-oBatchMode=yes", "-oConnectTimeout=10", "my-box", ".local/bin/gome-remote-files"]
+```
+
+The second form needs a key that lets the gateway's user in without a question. A target
+without `filesCommand` says that it takes no files. The Mac agent takes them by itself from
+version 0.2.6.
+
 ### Notes
 
 `ignoreCertificate: true` in the Ubuntu target accepts GNOME Remote Desktop's
@@ -427,7 +451,7 @@ own, so that device must run Tailscale.
   clipboard (it is separate from clipboard sync). Opening `#measure` after the address (for example
   `https://your-server.your-tailnet.ts.net:8450/#measure`) shows a small panel that times
   click-to-picture for whichever Mac session is open; without it the page is unchanged.
-- Clipboard (text only, at most 64 KiB of UTF-8; larger text is not sent or cut, and a short
+- Clipboard text (at most 64 KiB of UTF-8; larger text is not sent or cut, and a short
   notice says so). Nothing is pushed when a session starts. Client to remote: the text is
   sent when the remote view gains focus and right before a paste, that is a paste key
   (Cmd+V on a Mac target, Alt+V from a device that is not a Mac; Ctrl+V, Ctrl+Shift+V or Shift+Insert elsewhere) or the
@@ -441,6 +465,16 @@ own, so that device must run Tailscale.
   Short notices (4 seconds) appear when text exists but was not sent: too large, the Mac
   refused the read, the bridge refused, or the read timed out. A browser works at best effort
   with the browser's own clipboard permission; a refused permission is silent.
+- Files (in the app, from version 0.7.0; Ubuntu and the Mac agent, not Mac (VNC)): copy files or folders in
+  Explorer and paste them with the same keys as text. The app sends them first, up to 10 GB at a
+  time, with a progress bar and **취소** when it takes a moment, and then presses the paste keys
+  on the remote computer. If you clicked or typed something else meanwhile it does not, and
+  says to paste once more. Copying alone sends nothing. Whatever was copied last is pasted: after
+  something was copied on the remote computer (on Ubuntu, with the keyboard), files copied here
+  earlier are left alone until they are copied again or pasted with **붙여넣기**. The files go through the gateway to
+  `~/.cache/gome-remote/files` on Ubuntu and `~/Library/Caches/Gome Remote Agent/files` on the
+  Mac, where the last paste stays until the next one (earlier ones go after an hour). Links inside
+  a folder are left out, and a second file of the same name becomes "name (2)". Files copied on the remote computer do not come back this way.
 - Mac (agent) clipboard writes are current-host-only (Universal Clipboard does not carry
   them to other Apple devices). Text the Mac marks as concealed (password managers) is passed on
   with the matching mark where the system allows it, and so is text copied from a password manager
@@ -475,7 +509,7 @@ own, so that device must run Tailscale.
 - If this device's Tailscale account is not in `allowedLogins`, the window says
   **이 기기의 Tailscale 계정으로는 쓸 수 없습니다**.
 
-Not included: audio, file transfer, discovery, several users, per-device allow lists,
+Not included: audio, copying files back from the remote computer, discovery, several users, per-device allow lists,
 Apple/Microsoft code signing (the Mac build uses a self-signed certificate), unattended Mac
 login after a FileVault reboot.
 
@@ -553,12 +587,12 @@ Linux, restart the app once after entering such an address.
 
 `gome-remote --smoke-test` starts the built app hidden on the address page, with a
 throwaway data directory and no network, and exits 0 only if the page and the bridge,
-version 7, are as expected. CI runs it on Linux (under `xvfb-run`), Windows and macOS.
+version 8, are as expected. CI runs it on Linux (under `xvfb-run`), Windows and macOS.
 
 ### Releasing the desktop app
 
-The page and the app share a contract, the bridge (now version 7: the page draws the
-window's title bar and turns on key capture). When a release changes it, update the gateway
+The page and the app share a contract, the bridge (now version 8: the page can
+have copied files sent; since 7 it draws the window's title bar and turns on key capture). When a release changes it, update the gateway
 first, then release the app. An app older than version 7 is treated as a browser.
 
 1. Raise `version` in `package.json` and merge it to `main`. The app takes its version from there.

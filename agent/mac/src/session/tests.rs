@@ -126,6 +126,12 @@ impl Board for Arc<FakeBoard> {
     fn write(&self, text: &str, concealed: bool) -> i64 {
         (**self).write(text, concealed)
     }
+    fn write_files(&self, files: &[std::path::PathBuf]) -> bool {
+        (**self).write_files(files)
+    }
+    fn holds_pasted_files(&self) -> bool {
+        (**self).holds_pasted_files()
+    }
     fn console_locked(&self) -> bool {
         (**self).console_locked()
     }

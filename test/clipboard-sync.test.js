@@ -29,7 +29,12 @@ const ok = (text, concealed = false) => ({ ok: true, text, concealed });
 
 // A scripted local clipboard: every read() is a deferred the test settles by hand; the
 // timers are fake and only move when the test advances them.
-function rig({ target = "other", latin1Only = false, writeResult } = {}) {
+function rig({
+  target = "other",
+  latin1Only = false,
+  writeResult,
+  sendFiles,
+} = {}) {
   const reads = [];
   const writes = [];
   const sent = [];
@@ -69,6 +74,7 @@ function rig({ target = "other", latin1Only = false, writeResult } = {}) {
     remote,
     target,
     latin1Only,
+    sendFiles,
     notify: (k) => notices.push(k),
     setTimeout: (fn, ms) => {
       const id = nextId++;
@@ -857,6 +863,8 @@ test("notice_text_is_the_approved_korean_copy", () => {
       "locked-empty": "입력할 텍스트가 없습니다",
       "bridge-refused": "클립보드에 접근하지 못했습니다",
       "read-timeout": "클립보드를 제때 읽지 못했습니다",
+      "remote-newer":
+        "원격에서 복사한 것을 붙여넣었습니다. 이 PC의 파일은 위의 붙여넣기 버튼으로 보내세요",
       "unsupported-chars": "이 화면은 한글 같은 문자를 붙여넣을 수 없습니다",
     },
   );
@@ -910,4 +918,84 @@ test("end_releases_a_barrier_without_a_notice", async () => {
   r.s.end();
   assert.deepEqual(r.log, ["V"]);
   assert.deepEqual(r.notices, []);
+});
+
+test("files are sent at a paste only, and only its key is held back", async () => {
+  const copied = { ...ok(""), files: { id: "f1", count: 1 } };
+  const calls = [];
+  const r = rig({ sendFiles: (f, again) => calls.push([f.id, again]) });
+  r.s.setViewFocused(true);
+  await r.answer(copied);
+  assert.deepEqual(calls, [], "copying alone sends nothing");
+  const paste = async (result) => {
+    r.log.length = 0;
+    calls.length = 0;
+    r.s.pasteShortcut(key({ ctrlKey: true }));
+    r.event("Control down");
+    r.s.gate(() => r.log.push("V down"), true);
+    r.event("V up");
+    await r.answer(result);
+    return [calls.map((c) => c.join(" ")).join(), r.log.join()];
+  };
+  const HELD = "Control down,V up";
+  const PRESSED = "Control down,V down,V up";
+  assert.deepEqual(await paste(copied), ["f1 false", HELD]);
+  r.s.gate(() => r.log.push("V down"), true);
+  assert.equal(r.log.join(), HELD, "a V that repeats is the same paste");
+  r.s.filesDone(true);
+  assert.deepEqual(await paste(copied), ["f1 true", HELD]);
+  r.s.filesDone(true);
+  // Text in between takes the remote clipboard, whichever side it came from.
+  assert.deepEqual(await paste("text"), ["", `clipboard text,${PRESSED}`]);
+  assert.deepEqual(await paste(copied), ["f1 false", HELD]);
+  r.s.filesDone(true);
+  assert.deepEqual(await paste("text"), ["", `clipboard text,${PRESSED}`]);
+  // A paste that failed leaves the keys as they were.
+  await paste(copied);
+  r.s.filesDone(false);
+  r.s.gate(() => r.log.push("V down"), true);
+  assert.equal(r.log.at(-1), "V down");
+  // A lock screen takes no files.
+  r.s.setRemoteLocked(true);
+  assert.deepEqual(await paste(copied), ["", PRESSED]);
+});
+
+test("what was copied last is pasted: files here, or something on the remote computer", async () => {
+  const copied = (id) => ({ ...ok(""), files: { id, count: 1 } });
+  const press = async (r, result) => {
+    r.log.length = 0;
+    r.s.pasteShortcut(key({ ctrlKey: true }));
+    r.s.gate(() => r.log.push("V"), true);
+    await r.answer(result);
+    return r.log.join();
+  };
+  for (const copy of [
+    (r) => r.s.pasteShortcut(key({ code: "KeyC", key: "c", ctrlKey: true })),
+    (r) => r.s.pasteShortcut(key({ code: "PrintScreen", key: "PrintScreen" })),
+    (r) => r.s.remoteCopied(),
+    (r) => r.s.remoteSkipped("too-large"),
+  ]) {
+    const calls = [];
+    const r = rig({ sendFiles: (f) => calls.push(f.id) });
+    r.s.setViewFocused(true, { read: false });
+    copy(r);
+    await r.answer(copied("old"));
+    assert.equal(await press(r, copied("old")), "V");
+    assert.equal(await press(r, copied("old")), "V");
+    assert.deepEqual(calls, []);
+    // Said once: the copy keys may have copied nothing.
+    assert.equal(r.notices.filter((n) => n === "remote-newer").length, 1);
+    // Copied again here, or asked for with the button: these files.
+    assert.equal(await press(r, copied("new")), "");
+    r.s.filesDone(false);
+    r.s.pasteFromMenu(() => r.log.push("menu"));
+    await r.answer(copied("old"));
+    assert.deepEqual(calls, ["new", "old"]);
+    assert.equal(r.log.join(), "");
+  }
+  // Without files to paste there is nothing to compare, so nothing is read.
+  const r = rig();
+  r.s.setViewFocused(true, { read: false });
+  r.s.pasteShortcut(key({ code: "KeyC", key: "c", ctrlKey: true }));
+  assert.equal(r.reads.length, 0);
 });

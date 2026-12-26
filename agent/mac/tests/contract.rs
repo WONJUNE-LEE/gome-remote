@@ -72,6 +72,7 @@ fn the_notices_the_agent_sends_are_exactly_the_contracts() {
     for sample in notices {
         let built = match sample["type"].as_str().unwrap() {
             "replaced" => protocol::NOTICE_REPLACED.to_string(),
+            "clipboard-other" => protocol::NOTICE_OTHER.to_string(),
             "lock" => protocol::lock_notice(sample["locked"].as_bool().unwrap()),
             "clipboard" => {
                 protocol::clipboard_notice(sample["text"].as_str().unwrap(), sample["concealed"].as_bool().unwrap())

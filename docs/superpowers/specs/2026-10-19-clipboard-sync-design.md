@@ -54,7 +54,8 @@ as Option.)
 ## 3. Non-goals and anti-goals
 
 - No key remapping (owner decision). Keys keep their current meaning.
-- Text only (plain Unicode). No images, rich text, files.
+- Text only (plain Unicode). No images, rich text, files. (Files since 2026-12-27, owner: only
+  towards the remote computer and only at a paste; README, "Using it".)
 - No clipboard traffic while no session is open, and none while the remote view is not focused
   (both directions; owner, 2026-10-19).
 - No automatic push of the client clipboard at session start (owner, 2026-10-19; replaced by the

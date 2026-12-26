@@ -249,7 +249,9 @@ export type AgentMessage =
   | { type: "replaced" }
   | { type: "lock"; locked: boolean }
   | { type: "clipboard"; text: string; concealed: boolean }
-  | { type: "clipboard-skipped"; reason: SkipReason };
+  | { type: "clipboard-skipped"; reason: SkipReason }
+  // Something that is not text was copied on the Mac (agent 0.2.6).
+  | { type: "clipboard-other" };
 const SKIP_REASONS: readonly string[] = [
   "too-large",
   "read-denied",
@@ -277,6 +279,7 @@ export function parseAgentMessage(data: unknown): AgentMessage | undefined {
   }
   if (data.length > 256) return undefined;
   if (m.type === "replaced") return { type: "replaced" };
+  if (m.type === "clipboard-other") return { type: "clipboard-other" };
   if (m.type === "lock")
     return typeof m.locked === "boolean"
       ? { type: "lock", locked: m.locked }

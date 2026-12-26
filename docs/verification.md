@@ -70,8 +70,22 @@ bun run build     # vite build
   only the local address page and the gateway's origin are recognised; which calls each of
   the two may make; clipboard refusals, the 64 KiB cap and option checking; the Windows key
   capture's decisions (on every system) and, on the Windows runner, the real keyboard hook
-  with injected Win+V and Alt+Tab. The page and bridge (version 7) are checked in the built
+  with injected Win+V and Alt+Tab; what is listed of copied files and folders (links stay out)
+  and, on the Windows runner, files put on the real clipboard by PowerShell. The page and
+  bridge (version 8) are checked in the built
   app by `--smoke-test` (below).
+- **Pasting files**, `test/files.test.js`, `test/file-paste.test.js`, `test/clipboard-sync.test.js`,
+  `cargo test` in `agent/mac`: the gateway passes frames to a fake Mac agent and to the real
+  Linux program, needs the public Origin, and says why a computer took none; both receivers
+  refuse names that leave the batch and frames that skip bytes, keep dates, and remove a batch
+  that is given up; the paste keys are held back, then pressed once the files are there and the
+  keys here are up, or left to the person who did something else meanwhile; what was copied last
+  wins, on either side; a Linux program that ends or hangs fails the rest of its batch. On a Mac the test
+  pasteboard holds file URLs and no text. By hand on 2026-12-27, all on one Ubuntu 26.04 machine: the app
+  (Linux build) in a virtual screen, a development gateway, `guacd` and a separate headless GNOME 50 with GNOME
+  Remote Desktop: files with Korean names, a folder and an empty file pasted into Files with
+  Ctrl+V and were equal; 1.2 GB took 2.4 s; cancelling left nothing behind; text and files
+  in turn; a file copied in Ubuntu after the local ones was the one pasted. Not yet seen: Explorer on a real Windows PC, and Finder.
 - **Desktop release**, `test/desktop-release.test.js`: the version comes from
   `package.json`; the updater's endpoint and key; `scripts/latest-json.mjs`; and, parsed from
   `.github/workflows/release.yml`, the job chain, the rights of each job, the tag check, the

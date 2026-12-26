@@ -11,7 +11,7 @@ use url::Url;
 use crate::{
     address,
     app::{self, Shared},
-    menu, updater,
+    clipboard, files, menu, updater,
 };
 
 /// The initialization script of the window's main frame.
@@ -125,7 +125,31 @@ pub async fn desktop_call(
             menu::viewer(app, menu::Viewer::parse(args)?);
             Value::Null
         }
-        "readClipboard" => shared.clipboard.read(focused(&window)),
+        "readClipboard" => {
+            let focused = focused(&window);
+            match shared.clipboard.files(focused) {
+                Some(paths) => json!({
+                    "ok": true, "text": "", "concealed": false, "files": shared.files.offer(clipboard::serial(), paths),
+                }),
+                None => shared.clipboard.read(focused),
+            }
+        }
+        "sendFiles" => {
+            let (Some(target), Some(id)) = (args["target"].as_str(), args["files"].as_str()) else {
+                return Err(invalid("files"));
+            };
+            if !target
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            {
+                return Err(invalid("target"));
+            }
+            files::send(app, target, id, args["again"] == true).await
+        }
+        "cancelFiles" => {
+            shared.files.cancel();
+            Value::Null
+        }
         "writeClipboard" => {
             let text = args["text"].as_str();
             let conceal = concealed_option(args.get("opts"));
@@ -188,6 +212,7 @@ mod tests {
         for (method, on_gateway, on_setup) in [
             ("readClipboard", true, false),
             ("mediaRelay", true, false),
+            ("sendFiles", true, false),
             ("keyCapture", true, false),
             ("setup.save", false, true),
             ("setup.login", false, true),

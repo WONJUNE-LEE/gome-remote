@@ -951,14 +951,24 @@ test("every send goes through the gate, clipboard and watch do not, and the key 
   const h = await agentHarness();
   const held = [];
   const seen = [];
-  h.deps.gate = (run) => held.push(run);
-  h.deps.onPasteKey = (event) => seen.push(event.code);
+  const pastes = [];
+  h.deps.gate = (run, paste) => {
+    held.push(run);
+    pastes.push(paste);
+  };
+  h.deps.onPasteKey = (event) => {
+    seen.push(event.code);
+    return event.metaKey;
+  };
   await h.connect();
   const before = h.channel().sent.length;
   h.surface.fire("keydown", { code: "KeyV", key: "v", metaKey: true });
   h.surface.fire("keyup", { code: "KeyV", key: "v", metaKey: true });
   assert.deepEqual(seen, ["KeyV"], "key-down only, and before the send");
   assert.equal(h.channel().sent.length, before, "the keys wait in the gate");
+  h.surface.fire("keydown", { code: "KeyV", key: "v", metaKey: false });
+  assert.deepEqual(pastes, [true, false, false], "only the shortcut pastes");
+  held.pop();
   assert.equal(h.session.sendClipboard("x", false), "sent");
   h.session.sendWatch(true);
   assert.deepEqual(

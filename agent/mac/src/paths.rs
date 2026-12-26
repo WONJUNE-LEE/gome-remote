@@ -35,6 +35,11 @@ pub fn locate(home: &Path) -> Paths {
     Paths { config: dir.join("agent.json"), token: dir.join("token"), config_owner: ConfigOwner::CurrentUser }
 }
 
+/// Where files wait to be pasted (`files::Store`).
+pub fn pasted_files(home: &Path) -> PathBuf {
+    home.join("Library/Caches/Gome Remote Agent/files")
+}
+
 /// The home directory from the password database, not from `$HOME`.
 pub fn home_dir() -> Option<PathBuf> {
     use std::ffi::CStr;

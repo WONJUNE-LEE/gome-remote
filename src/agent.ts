@@ -36,11 +36,13 @@ export interface AgentDeps {
   // The clipboard paste barrier (src/clipboard-sync.ts) wraps every input message: while it
   // is closed `run` happens at once, while it is open `run` waits. Clipboard text, the
   // watch switch and the release at the end of the session do not go through it.
-  gate?(run: () => void): void;
+  // `paste`: this is the paste key going down.
+  gate?(run: () => void, paste?: boolean): void;
   // The client is not a Mac: Alt is sent as Command and the Windows key as Option.
   swapKeys?: boolean;
   // A key-down is about to be sent (before it is): the paste barrier decides here.
-  onPasteKey?(event: KeyboardEvent): void;
+  // Answers whether it is the paste shortcut.
+  onPasteKey?(event: KeyboardEvent): boolean | undefined;
   // The input channel opened.
   onChannelOpen?(): void;
   // Anything the agent sends besides `replaced` (which ends the session by itself).
@@ -143,8 +145,10 @@ export function createAgentSession(deps: AgentDeps): AgentSession {
   };
   // Input waits behind the paste barrier; whoever runs it later finds a closed channel
   // (a session that has ended) and sends nothing.
-  const gated = (run: () => void) => (deps.gate ?? ((run) => run()))(run);
-  const send = (text: string) => gated(() => sendNow(text));
+  const gated = (run: () => void, paste = false) =>
+    (deps.gate ?? ((run) => run()))(run, paste);
+  const send = (text: string, paste = false) =>
+    gated(() => sendNow(text), paste);
 
   let inputs = 0;
   let orderedUntil = 0;
@@ -256,9 +260,10 @@ export function createAgentSession(deps: AgentDeps): AgentSession {
       if (local === "CapsLock" || (down && !event.repeat)) switchInput();
       return;
     }
+    let paste = false;
     if (down)
       try {
-        deps.onPasteKey?.(event);
+        paste = deps.onPasteKey?.(event) === true;
       } catch {
         // the paste decision failing must not lose the key
       }
@@ -275,7 +280,7 @@ export function createAgentSession(deps: AgentDeps): AgentSession {
     const code = swapCode(local, !!deps.swapKeys);
     if (down) pressedKeys.add(code);
     else pressedKeys.delete(code);
-    send(message.key(code, down));
+    send(message.key(code, down), paste);
   };
   const onKeyDown = onKey(true);
   const onKeyUp = onKey(false);

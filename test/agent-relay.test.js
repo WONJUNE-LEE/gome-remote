@@ -193,6 +193,7 @@ test(
       name: "Mac (새 방식)",
       platform: "mac",
       protocol: "agent",
+      files: true,
       hostname: "100.64.0.20",
       persistent: false,
       online: true,

@@ -63,6 +63,7 @@ const TARGET_KEYS = new Set([
   "security",
   "ignoreCertificate",
   "persistent",
+  "filesCommand",
 ]);
 
 export function validateConfig(value) {
@@ -210,6 +211,17 @@ export function validateConfig(value) {
       typeof target.persistent !== "boolean"
     )
       throw new Error("persistent must be true or false.");
+    // What receives the files pasted into a Linux desktop (server/linux-files.js).
+    if (
+      target.filesCommand !== undefined &&
+      (target.platform !== "linux" ||
+        !Array.isArray(target.filesCommand) ||
+        !target.filesCommand.length ||
+        target.filesCommand.some((part) => typeof part !== "string" || !part))
+    )
+      throw new Error(
+        "filesCommand must be a program and its arguments, for a Linux target.",
+      );
     targets.push(target);
   }
   config.targets = targets;
