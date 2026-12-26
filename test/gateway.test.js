@@ -731,11 +731,12 @@ for (const protocol of ["rdp", "vnc"])
       const result = response.json;
       assert.deepEqual(Object.keys(result).sort(), ["expiresIn", "ticket"]);
       const ws = f.open(result.ticket);
-      const messages = [];
+      const name = wire(["name", "원격 🖥️"]);
+      let received = "";
       const gotName = new Promise((resolve) =>
         ws.on("message", (data) => {
-          messages.push(data.toString());
-          if (data.toString().includes("원격")) resolve();
+          received += data.toString();
+          if (received.includes(name)) resolve();
         }),
       );
       await gotName;
@@ -761,8 +762,7 @@ for (const protocol of ["rdp", "vnc"])
           protocol === "rdp" ? "" : "16",
         ],
       );
-      assert.ok(messages.includes("0.,5.$test;"));
-      assert.ok(messages.includes(wire(["name", "원격 🖥️"])));
+      assert.ok(received.startsWith("0.,5.$test;"));
       ws.send("3.key,2.65,1.1;");
       await new Promise((resolve) => {
         const interval = setInterval(() => {

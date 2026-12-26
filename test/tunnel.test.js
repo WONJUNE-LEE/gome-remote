@@ -8,6 +8,8 @@ import { bridge } from "../server/tunnel.js";
 const MiB = 1024 * 1024;
 const HIGH_WATER = 1 * MiB;
 const HARD_CAP = 32 * MiB;
+// The most one read from guacd brings (macOS fills it).
+const MAX_READ = MiB / 2;
 
 const wire = (parts) =>
   parts.map((p) => `${Array.from(String(p)).length}.${p}`).join(",") + ";";
@@ -140,7 +142,7 @@ test("a client that stops draining pauses guacd, instead of closing the tunnel",
   );
   assert.equal(upstream().isPaused(), true, "the guacd socket is paused");
   // Memory stays bounded near the high-water mark (plus the chunk in flight).
-  assert.ok(ws.sentBytes < HIGH_WATER + 512 * 1024, `sent ${ws.sentBytes}`);
+  assert.ok(ws.sentBytes <= HIGH_WATER + MAX_READ, `sent ${ws.sentBytes}`);
   const stalled = ws.sentBytes;
   await sleep(200);
   assert.equal(ws.sentBytes, stalled, "nothing more is read while paused");
@@ -243,7 +245,7 @@ test("a second burst after a full drain pauses guacd again, with the queue still
   assert.equal(upstream().isPaused(), true, "the guacd socket is paused again");
   assert.equal(ws.readyState, 1);
   assert.ok(
-    ws.bufferedAmount < HIGH_WATER + 512 * 1024,
+    ws.bufferedAmount <= HIGH_WATER + MAX_READ,
     `queued ${ws.bufferedAmount}, growing toward the ${HARD_CAP} cap`,
   );
   const stalled = ws.sent.length;
