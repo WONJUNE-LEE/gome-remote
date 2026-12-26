@@ -731,11 +731,12 @@ for (const protocol of ["rdp", "vnc"])
       const result = response.json;
       assert.deepEqual(Object.keys(result).sort(), ["expiresIn", "ticket"]);
       const ws = f.open(result.ticket);
-      const messages = [];
+      const name = wire(["name", "원격 🖥️"]);
+      let received = "";
       const gotName = new Promise((resolve) =>
         ws.on("message", (data) => {
-          messages.push(data.toString());
-          if (data.toString().includes("원격")) resolve();
+          received += data.toString();
+          if (received.includes(name)) resolve();
         }),
       );
       await gotName;
@@ -761,8 +762,7 @@ for (const protocol of ["rdp", "vnc"])
           protocol === "rdp" ? "" : "16",
         ],
       );
-      assert.ok(messages.includes("0.,5.$test;"));
-      assert.ok(messages.includes(wire(["name", "원격 🖥️"])));
+      assert.ok(received.startsWith("0.,5.$test;"));
       ws.send("3.key,2.65,1.1;");
       await new Promise((resolve) => {
         const interval = setInterval(() => {
@@ -953,10 +953,13 @@ test(
     let closed = false;
     ws.on("close", () => (closed = true));
     ws.on("error", () => {});
-    const blobs = [];
+    // A message is a piece of the stream: instructions are put together here, as in the page.
+    let received = "";
+    let count = 0;
     ws.on("message", (data) => {
       const text = data.toString();
-      if (text.startsWith("4.blob")) blobs.push(text);
+      received += text;
+      count += text.split(";").length - 1;
     });
     await once(ws, "open");
     // The browser reads nothing for a while, as when the app is busy decoding.
@@ -965,9 +968,10 @@ test(
     assert.equal(closed, false, "the tunnel survives a slow reader");
     ws.resume();
     const deadline = Date.now() + 15_000;
-    while (blobs.length < FLOOD_BLOBS && !closed && Date.now() < deadline)
+    while (count <= FLOOD_BLOBS && !closed && Date.now() < deadline)
       await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(closed, false, "the tunnel is still open after the burst");
+    const blobs = received.match(/4\.blob,[^;]*;/g) ?? [];
     assert.equal(blobs.length, FLOOD_BLOBS);
     for (let i = 0; i < FLOOD_BLOBS; i++)
       assert.equal(

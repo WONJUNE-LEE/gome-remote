@@ -29,9 +29,19 @@ import { lastScreen, saveScreen } from "./screens";
 import { connectingText, openable, tileEnabled } from "./tiles";
 
 // The picture kept for the list is taken soon after the start, then now and then, and at
-// the end: an app that is closed or cut off has no last moment to do it.
+// the end: an app that is closed or cut off has no last moment to do it. Taking it holds the
+// page up for a frame or two, so it waits until the keyboard and mouse have been still.
 const FIRST_SCREEN_MS = 3000;
 const SCREEN_EVERY_MS = 60_000;
+const STILL_MS = 1000;
+
+// A Mac agent session that was lost (sleep, another network) comes back by itself, while the
+// person is there: they touched the window this recently, or do now. Unattended it waits, so
+// that a laptop waking up in a bag does not take the Mac from the computer in use.
+const PRESENT_MS = 30_000;
+const RESUME_EVERY_MS = 3000;
+const RESUME_TRIES = 10;
+const RESUMABLE = ["disconnected", "unavailable", "timeout"];
 
 // iPadOS reports "MacIntel" too, and its keyboards have Command keys, so it counts.
 const clientIsMac = () => /Mac/.test(navigator.platform);
@@ -53,6 +63,13 @@ export function createViewer(home: Home) {
   // The remote has had time to draw; before that its picture may still be empty.
   let drawn = false;
   let fullscreen = false;
+  // When the person last touched the window.
+  let touchedAt = 0;
+  // Tries left to bring the open Mac session back; 0 for a session that must not come back.
+  let tries = 0;
+  // It is lost and waits for its next try, or for the person.
+  let lost = false;
+  let resumeTimer: ReturnType<typeof setTimeout> | undefined;
 
   // When a connection may start, and what the session knows about its last attempt.
   const flow = createSessionFlow({
@@ -153,6 +170,7 @@ export function createViewer(home: Home) {
   function keepScreenIn(ms: number) {
     screenTimer = setTimeout(() => {
       drawn = true;
+      if (Date.now() - touchedAt < STILL_MS) return keepScreenIn(STILL_MS);
       keepScreen();
       keepScreenIn(SCREEN_EVERY_MS);
     }, ms);
@@ -198,14 +216,54 @@ export function createViewer(home: Home) {
     el("display").replaceChildren();
     showState("ended");
   }
+  // ---- a lost Mac session comes back ----
+  const present = () => Date.now() - touchedAt < PRESENT_MS;
+  function stopResume() {
+    if (resumeTimer !== undefined) clearTimeout(resumeTimer);
+    resumeTimer = undefined;
+    lost = false;
+  }
+  function resumeIn(ms: number) {
+    showState("connecting");
+    showOverlay("connecting");
+    resumeTimer = setTimeout(() => {
+      tries--;
+      flow.reconnect();
+    }, ms);
+  }
+  function touched() {
+    touchedAt = Date.now();
+    if (lost && resumeTimer === undefined) resumeIn(0);
+  }
+  // WebKit reports a move when only the page under a still pointer changed.
+  let pointerAt = "";
+  window.addEventListener(
+    "pointermove",
+    ({ screenX, screenY }) => {
+      const at = `${screenX},${screenY}`;
+      if (at !== pointerAt) touched();
+      pointerAt = at;
+    },
+    true,
+  );
+  for (const type of ["pointerdown", "keydown"])
+    window.addEventListener(type, touched, true);
+  window.addEventListener("focus", touched);
+
   function sessionEnded(reason?: string) {
     session?.release();
     stopKeeping();
     endSync();
     keys.update(false);
     resolution.stopped();
-    showState("ended");
-    showOverlay("ended", endText(reason));
+    lost = tries > 0 && RESUMABLE.includes(reason ?? "");
+    if (lost && present())
+      // The first try goes out at once.
+      resumeIn(tries === RESUME_TRIES ? 0 : RESUME_EVERY_MS);
+    else {
+      showState("ended");
+      showOverlay("ended", endText(reason));
+    }
     // The remote view keeps every key for itself: Tab goes on from the card. Not to a button,
     // which the Enter that was meant for the remote would press.
     el("overlay").focus();
@@ -213,6 +271,7 @@ export function createViewer(home: Home) {
   }
   async function connect(input: ConnectInput) {
     const target = selected!;
+    stopResume();
     stop();
     hideToast();
     // A list refresh still on its way must not take the screen from the session.
@@ -247,6 +306,7 @@ export function createViewer(home: Home) {
     const onPasteKey = (event: KeyboardEvent) => thisSync?.pasteShortcut(event);
     const onConnected = mine(() => {
       flow.connected();
+      tries = agent ? RESUME_TRIES : 0;
       resolution.connected();
       agent?.element.classList.add("agent-connected");
       tellApp();
@@ -349,9 +409,12 @@ export function createViewer(home: Home) {
   function start(target: Target, input: ConnectInput) {
     if (flow.active) stop();
     selected = target;
+    tries = 0;
     flow.open(input);
   }
   function leave() {
+    stopResume();
+    tries = 0;
     stop();
     document.body.classList.remove("viewing");
     dialog("viewer-error").close();
@@ -415,6 +478,11 @@ export function createViewer(home: Home) {
     renderSwitcher();
     el("switcher").hidden = el("switcher-cover").hidden = false;
     el("switch-button").setAttribute("aria-expanded", "true");
+    // The states are from before the session: a device may have been turned on since.
+    const listed = home.devices;
+    void home.load().then(() => {
+      if (home.devices !== listed && !el("switcher").hidden) renderSwitcher();
+    });
   }
 
   // ---- the tools ----

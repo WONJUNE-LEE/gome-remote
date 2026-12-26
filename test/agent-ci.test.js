@@ -8,7 +8,7 @@ const root = new URL("../", import.meta.url);
 // Windows checks files out with CRLF; every pattern below is written for LF.
 const read = async (path) =>
   (await readFile(new URL(path, root), "utf8")).replace(/\r\n/g, "\n");
-const workflow = await read(".github/workflows/build.yml");
+const workflow = await read(".github/workflows/agent-mac.yml");
 const job = workflow.slice(workflow.indexOf("  agent-mac:"));
 
 test("the agent job runs on macOS from agent/mac with every check of the spec", () => {
@@ -77,9 +77,14 @@ test("no cargo command in the job can change Cargo.lock", () => {
   for (const command of commands) assert.match(command, /--locked/, command);
 });
 
-test("the agent job is part of the same workflow as the other checks, on the same triggers", () => {
-  assert.match(workflow, /pull_request:/);
-  assert.ok(workflow.indexOf("agent-mac:") > workflow.indexOf("package:"));
+test("the agent job runs when the agent or the job itself changes", () => {
+  for (const event of ["push", "pull_request"])
+    assert.match(
+      workflow,
+      new RegExp(
+        `  ${event}:\\n(?:    branches: .*\\n)?    paths:\\n      - agent/mac/\\*\\*\\n      - \\.github/workflows/agent-mac\\.yml\\n`,
+      ),
+    );
 });
 
 test("Cargo.lock is committed and pins the WebRTC stack; deny.toml allows permissive licences only", async () => {

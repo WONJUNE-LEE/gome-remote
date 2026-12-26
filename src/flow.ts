@@ -40,10 +40,10 @@ export interface SessionEffects {
   ended(reason?: string): void;
 }
 
-// A connection attempt starts only from an explicit user action: open() for a tile
-// click, reconnect() for the "다시 연결" button or the menu entry. A failed login on a
-// Mac can lock the account, so errors, closes and state changes never start one;
-// ended() only reports that the session is over.
+// A connection attempt starts only from open(), a tile click, and reconnect(): the "다시 연결"
+// button, the menu entry, or a lost Mac agent session coming back (src/session.ts). A failed
+// login on a Mac can lock the account, so for RDP and VNC errors, closes and state changes
+// never start one; ended() only reports that the session is over.
 export function createSessionFlow(effects: SessionEffects) {
   let last: ConnectInput | undefined;
   let active = false;

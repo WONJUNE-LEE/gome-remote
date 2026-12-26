@@ -7,8 +7,7 @@ const MAX_QUEUE = 4 * 1024 * 1024;
 // guacd -> client: a slow browser must slow guacd down, not end the session. Above the
 // high-water mark we stop reading from guacd (TCP backpressure throttles it, and guacd
 // already drops frames from the client's `sync` acknowledgements); below the low-water
-// mark we read again. The hard cap only bounds memory against a client that never drains
-// or a single enormous instruction.
+// mark we read again. The hard cap only bounds memory against a client that never drains.
 export const HIGH_WATER = 1024 * 1024;
 export const LOW_WATER = 256 * 1024;
 export const HARD_CAP = 32 * 1024 * 1024;
@@ -21,7 +20,9 @@ export function bridge(ws, connection, port, { log = console.error } = {}) {
   const parser = new Parser();
   let phase = "args";
   let closed = false;
-  let handshakeBytes = 0;
+  // What guacd sent up to the end of the handshake, and how much of it the parser has used.
+  let handshake = "";
+  let parsed = 0;
   let paused = false;
   let inFlight = 0;
   const timeout = setTimeout(
@@ -72,14 +73,16 @@ export function bridge(ws, connection, port, { log = console.error } = {}) {
     send(instruction("error", message, 0x0200));
     close();
   }
+  // Reads the handshake only.
   parser.oninstruction = (opcode, args) => {
-    if (closed) return;
+    if (closed || phase === "connected") return;
+    const text = instruction(opcode, ...args);
+    parsed += text.length;
+    if (opcode === "error") {
+      send(text);
+      return close();
+    }
     if (phase === "args") {
-      if (opcode === "error") {
-        send(instruction(opcode, ...args));
-        close();
-        return;
-      }
       if (opcode !== "args") return fail("Invalid desktop handshake.");
       phase = "ready";
       const settings = connection.settings;
@@ -101,31 +104,33 @@ export function bridge(ws, connection, port, { log = console.error } = {}) {
       delete settings.password;
       return;
     }
-    if (phase === "ready") {
-      if (opcode === "error") {
-        send(instruction(opcode, ...args));
-        close();
-        return;
-      }
-      if (opcode !== "ready") return fail("Desktop did not become ready.");
-      phase = "connected";
-      clearTimeout(timeout);
-      send(instruction("", args[0]));
-      return;
-    }
-    send(instruction(opcode, ...args));
+    if (opcode !== "ready") return fail("Desktop did not become ready.");
+    phase = "connected";
+    clearTimeout(timeout);
+    send(instruction("", args[0]));
   };
   socket.setTimeout(90_000, () => fail("Desktop connection timed out."));
   socket.on("connect", () => write(instruction("select", connection.type)));
   socket.on("data", (chunk) => {
-    if (phase !== "connected") handshakeBytes += chunk.length;
+    const text = decoder.write(chunk);
+    // The desktop itself goes through as it comes, cut anywhere: the page's own parser puts
+    // an instruction together from as many messages as it takes.
+    if (phase === "connected") {
+      if (text) send(text);
+      return;
+    }
+    handshake += text;
     try {
-      parser.receive(decoder.write(chunk));
+      parser.receive(text);
     } catch {
       return fail("Invalid desktop data.");
     }
-    // Checked after parsing: the chunk that ends the handshake can already hold desktop data.
-    if (phase !== "connected" && handshakeBytes > 128 * 1024)
+    if (phase === "connected") {
+      // The chunk that ends the handshake can already hold desktop data.
+      const rest = handshake.slice(parsed);
+      handshake = "";
+      if (rest) send(rest);
+    } else if (handshake.length > 128 * 1024)
       fail("Desktop handshake too large.");
   });
   socket.on("error", () => fail("Desktop service unavailable."));
