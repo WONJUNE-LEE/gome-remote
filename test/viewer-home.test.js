@@ -136,6 +136,123 @@ test("a device without its login leads to its settings", async () => {
   assert.equal(v.el("credential-title").textContent, "원격 로그인 계정");
 });
 
+const listAnswer = (targets) => ({
+  status: 200,
+  ok: true,
+  json: async () => plain({ targets }),
+});
+const shownScreen = (v) =>
+  ["home", "state", "session"].find((n) => !v.el(n).hidden);
+
+test("the devices of the last visit are on screen, and open, before the gateway has answered", async () => {
+  let answer;
+  const v = await viewer({
+    stored: { "gome-remote:targets": JSON.stringify([server, mac]) },
+    fetchHandler: (path, init, ok) =>
+      path === "/api/targets"
+        ? new Promise((resolve) => (answer = resolve))
+        : ok(path, init),
+  });
+  assert.equal(shownScreen(v), "home");
+  assert.deepEqual(names(v), ["server", "Mac"]);
+  assert.equal(v.el("home-title").textContent, "기기를 확인하는 중");
+  answer(listAnswer([{ ...server, online: false }, mac]));
+  await v.settle();
+  assert.equal(v.el("home-title").textContent, "2대 중 1대가 켜져 있습니다");
+  assert.equal(
+    JSON.parse(v.localStorage["gome-remote:targets"])[0].online,
+    false,
+  );
+  v.tiles()[0].click();
+  await v.settle();
+  assert.equal(v.agentRequests().length, 1);
+});
+
+test("a refused login forgets the devices of the last visit", async () => {
+  const v = await viewer({
+    stored: { "gome-remote:targets": JSON.stringify([server]) },
+    fetchHandler: async () => ({
+      status: 403,
+      ok: false,
+      json: async () => ({ code: "login", error: "x" }),
+    }),
+  });
+  assert.equal(shownScreen(v), "state");
+  assert.equal("gome-remote:targets" in v.localStorage, false);
+  v.advance(60_000);
+  await v.settle();
+  assert.equal(v.gets(), 1, "nothing is asked until the account changes");
+});
+
+test("after a sleep the list waits for the network, and a longer outage ends by itself", async () => {
+  let down = false;
+  const v = await viewer({
+    fetchHandler: async () => {
+      if (down) throw new TypeError("fetch failed");
+      return listAnswer(all);
+    },
+  });
+  const next = async () => {
+    v.advance(3000);
+    await v.settle();
+  };
+  down = true;
+  v.windowEvent("focus");
+  await v.settle();
+  assert.equal(shownScreen(v), "home", "one failure is not told");
+  down = false;
+  await next();
+  assert.equal(shownScreen(v), "home");
+  assert.equal(v.gets(), 3);
+  down = true;
+  v.windowEvent("focus");
+  await v.settle();
+  await next();
+  assert.equal(shownScreen(v), "home");
+  await next();
+  assert.equal(shownScreen(v), "state");
+  await next();
+  assert.equal(shownScreen(v), "state");
+  down = false;
+  await next();
+  assert.equal(shownScreen(v), "home");
+  assert.equal(v.rows().length, 3);
+  const asked = v.gets();
+  v.advance(60_000);
+  await v.settle();
+  assert.equal(v.gets(), asked, "a list that was read is not asked for again");
+});
+
+test("the switcher asks for the states again; a failure leaves the session alone", async () => {
+  let targets = [server, { ...mac, online: false, agent: undefined }];
+  let down = false;
+  const v = await viewer({
+    appMode: true,
+    fetchHandler: async (path, init, ok) => {
+      if (path !== "/api/targets") return ok(path, init);
+      if (down) throw new TypeError("fetch failed");
+      return listAnswer(targets);
+    },
+  });
+  v.tiles()[0].click();
+  await v.settle();
+  v.clients[0].onstatechange(3);
+  targets = [server, mac];
+  v.el("switch-button").click();
+  assert.equal(v.el("switcher").children[1].disabled, true);
+  await v.settle();
+  assert.equal(v.el("switcher").children[1].disabled, false);
+  v.el("switch-button").click();
+  down = true;
+  for (let i = 0; i < 4; i++) {
+    v.el("switch-button").click();
+    await v.settle();
+    v.advance(3000);
+  }
+  assert.equal(shownScreen(v), "session");
+  assert.equal(v.clients[0].disconnected, 0);
+});
+
 test("a silent refresh keeps the buttons on screen working, and shows a change", async () => {
   let targets = all;
   const v = await viewer({

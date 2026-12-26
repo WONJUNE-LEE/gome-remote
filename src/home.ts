@@ -16,6 +16,29 @@ import {
   type Device,
 } from "./tiles";
 
+// The list as it was last read, so the devices are on screen while their states are asked for.
+const LIST = "gome-remote:targets";
+function storedTargets(): Target[] {
+  try {
+    const list = JSON.parse(localStorage.getItem(LIST)!);
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+function storeTargets(targets: Target[] | undefined) {
+  try {
+    if (targets) localStorage.setItem(LIST, JSON.stringify(targets));
+    else localStorage.removeItem(LIST);
+  } catch {
+    // Storage full or refused: the next start waits for the answer.
+  }
+}
+// A computer that has just woken up has no network for a moment. The list is asked for again
+// after this long, and stays on screen for this many failures.
+export const RETRY_MS = 3000;
+export const PATIENCE = 2;
+
 export interface HomeDeps {
   open(target: Target): void;
   manage(device: Device): void;
@@ -51,10 +74,14 @@ export function deviceNote(device: Device): string {
 }
 
 export function createHome(deps: HomeDeps) {
-  let targets: Target[] = [];
+  let targets: Target[] = storedTargets();
   let devices: Device[] = [];
   let generation = 0;
   let shown = "";
+  // The gateway has answered since the page opened: the states on screen are its own.
+  let answered = false;
+  let failures = 0;
+  let retry: ReturnType<typeof setTimeout> | undefined;
   let menuDevice: Device | undefined;
   let deviceMenu: HTMLElement | undefined;
 
@@ -151,7 +178,9 @@ export function createHome(deps: HomeDeps) {
   function render() {
     closeMenus();
     devices = groupDevices(targets);
-    el("home-title").textContent = summaryText(devices);
+    el("home-title").textContent = answered
+      ? summaryText(devices)
+      : "기기를 확인하는 중";
     const wall = el("devices");
     wall.dataset.count = String(Math.min(devices.length, 3));
     wall.replaceChildren(
@@ -159,35 +188,60 @@ export function createHome(deps: HomeDeps) {
     );
   }
 
+  function stopRetry() {
+    if (retry !== undefined) clearTimeout(retry);
+    retry = undefined;
+  }
   // Reads the list again. With a list on screen it is replaced only when something in it
-  // changed, so a click that is under way does not lose its button.
+  // changed, so a click that is under way does not lose its button. A failure is tried again,
+  // and never takes the screen from a session.
   async function load() {
     const current = ++generation;
+    stopRetry();
     try {
       const result = await api.targets();
       if (current !== generation) return false;
+      failures = 0;
       const next = JSON.stringify(
         result.targets.map(({ agent, ...t }) => [t, agent?.issue]),
       );
       // The buttons on screen hold the targets they were made from, so both change together.
       if (next !== shown) {
+        answered = true;
         shown = next;
         targets = result.targets;
+        storeTargets(targets);
         keepScreens(targets.map((t) => t.id));
         render();
       }
       return true;
     } catch (error) {
-      if (current !== generation) return false;
+      if (current !== generation || !el("session").hidden) return false;
+      const kind = error instanceof ApiError ? error.kind : undefined;
+      // Another account has to be chosen first: asking again changes nothing.
+      const refused = kind === "forbidden";
+      if (!refused) retry = setTimeout(() => void reload(), RETRY_MS);
+      if (!refused && targets.length && failures++ < PATIENCE) return false;
+      if (refused) storeTargets(undefined);
       targets = [];
       shown = "";
-      showFailure(error instanceof ApiError ? error.kind : undefined);
+      showFailure(kind);
       return false;
     }
   }
+  // By itself, on the list and on the screen that stands in for it: that one stays until there
+  // is a list again.
+  async function reload() {
+    if (document.hidden || (el("home").hidden && el("state").hidden)) return;
+    if (await load()) showScreen("home");
+  }
   async function refresh() {
     closeMenus();
-    if (!targets.length) {
+    failures = PATIENCE; // asked for: a failure is told at once
+    if (targets.length && !shown) {
+      render();
+      showScreen("home");
+    } else if (!targets.length) {
       showScreen("state");
       el("state-spinner").hidden = false;
       el("state-title").hidden = true;
@@ -225,9 +279,7 @@ export function createHome(deps: HomeDeps) {
   el("menu-refresh").onclick = () => void refresh();
   el("state-retry").onclick = () => void refresh();
   // States go stale while the window is in the background.
-  window.addEventListener("focus", () => {
-    if (!el("home").hidden) void load();
-  });
+  window.addEventListener("focus", () => void reload());
 
   return {
     refresh,
@@ -243,6 +295,7 @@ export function createHome(deps: HomeDeps) {
     // Another screen takes over: a list request still on its way must not take it back.
     leave() {
       generation++;
+      stopRetry();
       closeMenus();
     },
     // Back on the list: the last pictures have changed.

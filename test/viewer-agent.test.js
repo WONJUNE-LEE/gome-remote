@@ -225,6 +225,91 @@ test("when the session ends the ended card appears, no new attempt starts, and �
   assert.equal(v.agentRequests().length, 2);
 });
 
+const moved = (v, x) =>
+  v.windowEvent("pointermove", { screenX: x, screenY: 1 });
+const nextTry = async (v, ms) => {
+  v.advance(ms);
+  await v.settle();
+};
+
+test("a lost Mac session comes back at once while the person is there, and says why when it cannot", async () => {
+  let down = false;
+  const v = await opened({
+    agentStart: async (agent) => {
+      if (down) throw Object.assign(new Error("x"), { code: "unavailable" });
+      await agent.deps.signal("v=0");
+    },
+  });
+  v.agents[0].deps.onFirstFrame();
+  moved(v, 1);
+  v.agents[0].deps.onEnded("disconnected");
+  assert.equal(v.el("overlay-actions").hidden, true, "connecting, not ended");
+  await nextTry(v, 0);
+  assert.equal(v.agents.length, 2);
+  v.agents[1].deps.onFirstFrame();
+  assert.equal(v.el("overlay").hidden, true);
+
+  down = true;
+  v.agents[1].deps.onEnded("disconnected");
+  for (let i = 0; i < 20; i++) {
+    moved(v, i);
+    await nextTry(v, 3000);
+  }
+  assert.equal(v.agents.length, 12, "ten tries");
+  assert.equal(v.el("overlay-actions").hidden, false);
+  assert.match(v.el("overlay-detail").textContent, /에이전트가 멈췄을 수/);
+});
+
+test("the picture for the list waits until the mouse is still", async () => {
+  const v = await opened();
+  v.agents[0].deps.onFirstFrame();
+  const kept = () => "gome-remote:screen:mac" in v.localStorage;
+  for (let i = 0; i < 10; i++) {
+    moved(v, i);
+    v.advance(500);
+  }
+  assert.equal(kept(), false);
+  v.advance(2000);
+  assert.equal(kept(), true);
+});
+
+test("a Mac session lost while nobody is there waits for them", async () => {
+  const v = await opened();
+  v.agents[0].deps.onFirstFrame();
+  moved(v, 1);
+  v.advance(31_000);
+  v.agents[0].deps.onEnded("disconnected");
+  moved(v, 1); // the page changed under a still pointer
+  await nextTry(v, 600_000);
+  assert.equal(v.agents.length, 1);
+  assert.equal(v.el("overlay-title").textContent, ENDED);
+  moved(v, 2);
+  await nextTry(v, 0);
+  assert.equal(v.agents.length, 2);
+  v.el("overlay-cancel").click();
+  v.agents[1].deps.onEnded("disconnected");
+  moved(v, 3);
+  await nextTry(v, 60_000);
+  assert.equal(v.agents.length, 2, "leaving ends it");
+});
+
+test("a taken over Mac session, a refused one and one that never showed a picture do not come back", async () => {
+  for (const [reason, connected] of [
+    ["replaced", true],
+    ["permission", true],
+    ["disconnected", false],
+  ]) {
+    const v = await opened();
+    if (connected) v.agents[0].deps.onFirstFrame();
+    moved(v, 1);
+    v.agents[0].deps.onEnded(reason);
+    moved(v, 2);
+    await nextTry(v, 60_000);
+    assert.equal(v.agents.length, 1, reason);
+    assert.equal(v.el("overlay-actions").hidden, false);
+  }
+});
+
 test("a session another device took over shows its own words and keeps 다시 연결", async () => {
   const v = await opened();
   v.agents[0].deps.onFirstFrame();

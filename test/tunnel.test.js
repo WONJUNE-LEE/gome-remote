@@ -108,7 +108,8 @@ async function until(condition, ms = 15_000) {
   while (!condition() && Date.now() < deadline) await sleep(10);
   assert.ok(condition(), "condition not reached in time");
 }
-const blobs = (ws) => ws.sent.filter((s) => s.startsWith("4.blob"));
+// The whole instructions among what was sent: a message can hold several, or a part of one.
+const blobs = (ws) => ws.sent.join("").match(/4\.blob,[^;]*;/g) ?? [];
 // A client that drains everything it is given, yet does so in the open (unlike autoDrain).
 async function drainUntil(ws, condition) {
   const deadline = Date.now() + 15_000;
@@ -189,20 +190,34 @@ test("a ws queue beyond the hard cap closes the tunnel with a reason and one log
   assert.ok(!logs[0].includes("blob"), "no instruction content is logged");
 });
 
-test("a single instruction larger than the hard cap closes the tunnel", async (t) => {
-  const huge = wire(["blob", "0", "x".repeat(HARD_CAP + 1024)]);
-  const daemon = await guacd(t, [huge]);
+test("data in the same read as the end of the handshake is delivered once, a cut instruction and a cut character whole", async (t) => {
+  const korean = wire(["name", "한글 😀; 4.blob"]);
+  const bytes = Buffer.from(
+    wire(["ready", "$test"]) + blob(0) + korean + blob(1),
+  );
+  // Inside the 한 of `korean`.
+  const cut = bytes.indexOf(Buffer.from("한")) + 1;
+  const daemon = net.createServer((socket) => {
+    socket.on("error", () => {});
+    socket.on("data", async (chunk) => {
+      const text = chunk.toString();
+      if (text.includes("6.select,")) socket.write(wire(["args", "hostname"]));
+      if (!text.includes("7.connect,")) return;
+      socket.write(bytes.subarray(0, cut));
+      await sleep(50);
+      socket.write(bytes.subarray(cut));
+    });
+  });
+  daemon.listen(0, "127.0.0.1");
+  await once(daemon, "listening");
+  t.after(() => daemon.close());
   const ws = new FakeWs();
   ws.autoDrain = true;
-  const logs = [];
-  bridge(ws, structuredClone(connection), daemon.address().port, {
-    log: (line) => logs.push(line),
-  });
-  await until(() => ws.readyState !== 1);
-  assert.equal(logs.length, 1);
-  assert.match(logs[0], /ws-queue-cap/);
-  assert.ok(!logs[0].includes("xxxx"), "no instruction content is logged");
-  assert.equal(blobs(ws).length, 0);
+  t.after(bridge(ws, structuredClone(connection), daemon.address().port));
+  const all = wire(["", "$test"]) + blob(0) + korean + blob(1);
+  await until(() => ws.sent.join("").length >= all.length);
+  assert.equal(ws.sent.join(""), all);
+  assert.ok(ws.sent.length <= 4, `${ws.sent.length} messages`);
 });
 
 test("a second burst after a full drain pauses guacd again, with the queue still bounded", async (t) => {

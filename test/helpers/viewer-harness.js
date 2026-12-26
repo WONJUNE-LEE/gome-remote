@@ -545,6 +545,8 @@ export async function viewer({
       navigator,
       localStorage,
       console,
+      // The same clock as the timers.
+      Date: { now: () => 1_800_000_000_000 + now },
       setTimeout: fakeSetTimeout,
       clearTimeout: fakeClearTimeout,
       location: { hash },
@@ -654,8 +656,8 @@ export async function viewer({
       fetches.filter((f) => f.path === "/api/sessions").map((f) => f.body),
     action: (name) => actionListener?.(name),
     // Delivers an event to the listeners the page registered on the window (blur).
-    windowEvent: (type) =>
-      (windowListeners[type] ?? []).forEach((l) => l({ type })),
+    windowEvent: (type, init) =>
+      (windowListeners[type] ?? []).forEach((l) => l({ type, ...init })),
     posts: () => fetches.filter((f) => f.path === "/api/sessions").length,
     agentRequests: () =>
       fetches

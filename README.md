@@ -16,9 +16,11 @@ used and a locked Mac can be unlocked through the agent. A Mac that also has a S
 Sharing (VNC) target is one machine: **화면 공유(VNC)로 열기** is in its **⋯** menu, and
 beside its name while the agent cannot be used.
 
-The pictures are taken from the open session (3 seconds after it starts, once a minute and
-at its end), and stay in this app's own storage on this device. Deleting a machine deletes
-its picture at the next look at the list.
+The pictures are taken from the open session (3 seconds after it starts, once a minute, both
+once the keyboard and mouse are still, and at its end), and stay in this app's own storage on
+this device. Deleting a machine deletes its picture at the next look at the list. The list
+itself is kept there too: the next start shows it at once, with the heading 기기를 확인하는 중
+until the gateway has answered.
 
 ## How you sign in: one password
 
@@ -315,6 +317,10 @@ entry with its Tailscale address and no `profile`. One without a monitor (tested
   `set-credentials` and `enable`, then
   `systemctl --user enable --now gnome-remote-desktop-headless`.
 - Let only the gateway's tailnet address reach port 3389 in the firewall.
+- Keep the desktop running after updates. Ubuntu's `needrestart` restarts the session unit after a
+  library upgrade, and the new session, which meets the old one, ends with exit 0. Add
+  `$nrconf{override_rc}{qr(^gnome-headless-session@)} = 0;` in a file under
+  `/etc/needrestart/conf.d/`, and `Restart=always` to the unit's drop-in.
 
 ### Notes
 
@@ -456,8 +462,11 @@ own, so that device must run Tailscale.
   clipboard is not yet measured (see `docs/verification.md`); until it is, assume Latin-1 text
   only on that path. The Mac agent carries Unicode; Ubuntu (RDP) with Korean is also still to be checked.
 - Lost connection: the window says **연결이 끊겼습니다 / 작업은 그대로 남아 있습니다**.
-  Choose 다시 연결 or 목록으로. A Mac (agent) session also ends this way once its
-  connection has been down for 3 seconds. If another device opens the same Mac (agent), the
+  Choose 다시 연결 or 목록으로. A Mac (agent) session is lost once its connection has been
+  down for 3 seconds, and comes back by itself: at once if the window was used in the last 30
+  seconds, otherwise when it is next touched (up to ten tries, then the card says why). Ubuntu
+  and Mac (VNC) sessions never do, because a repeated failed login can lock an account.
+  The list, too, is asked for again every 3 seconds while the gateway cannot be reached. If another device opens the same Mac (agent), the
   older window says **다른 기기에서 연결했습니다** at once; 다시 연결 takes the session
   back. If the page vanishes (browser killed, network lost), the agent lets go of any held
   key or mouse button after 3 seconds of silence.
@@ -575,7 +584,8 @@ cargo clippy --locked --all-targets -- -D warnings && cargo fmt --check
 cargo build --release --locked --features dev-install
 ```
 
-CI runs the same checks, plus `cargo deny check`, on a macOS runner (the `agent-mac` job).
+CI runs the same checks, plus `cargo deny check`, on a macOS runner when `agent/mac` changes
+(`.github/workflows/agent-mac.yml`).
 `scripts/measure-drive.mjs` drives the `#measure` panel from a headless Chrome for the
 verification runs of section 8 of the agent spec.
 
