@@ -356,6 +356,12 @@ How to run them:
   (`server/agent-client.js`, on Bun and on Node) got a status, a session with a 60 KB offer, a 401 for a
   wrong token, and 200 sessions within a second. `cargo test` and `clippy` pass on the Mac.
   Not covered: 0.2.4 installed on the Mac.
+- Agent 0.2.5 against 0.2.4, 2026-12-26, `stream_bench` at 2130x1198, four runs of 27 s each
+  in turn: the same delays within their spread (first frame after a still screen
+  80 to 105 ms and 68 to 108 ms, typing 14 to 15 ms both). Processor time on a still screen 0.68 s and
+  0.79 s in about 40 s. On the Mac `cargo test` resizes a still synthetic screen and sees the encoder follow.
+  Not covered: a resize over the real, still screen (the text must be sharp at once, not only when
+  something on the screen changes).
 - Agent V2 (Windows app) and Agent V3 (Mac app). (Both against S1 and S5.)
 - Agent V4. Agent states: lock screen (unlocking through the agent, P1), display sleep, takeover, agent restart, nothing left
   pressed after a session, missing permission. Run 2026-10-16 against the operational install

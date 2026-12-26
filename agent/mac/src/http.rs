@@ -138,7 +138,7 @@ impl Router {
         // other requests' refusals.
         let line = relock(&self.refusal_log).line(Instant::now(), &format!("[http] refused ({why})"));
         if let Some(line) = line {
-            eprintln!("{line}");
+            crate::log!("{line}");
         }
     }
 
@@ -174,11 +174,11 @@ impl Router {
                 Reply::json(gate.http_status(), json!({ "error": gate.code(), "code": gate.code() }))
             }
             Err(SessionFailure::BadOffer(why)) => {
-                eprintln!("[http] bad offer: {why}");
+                crate::log!("[http] bad offer: {why}");
                 Reply::error(400, "offer rejected")
             }
             Err(SessionFailure::Internal(why)) => {
-                eprintln!("[http] session failed: {why}");
+                crate::log!("[http] session failed: {why}");
                 Reply::error(500, "session failed")
             }
         }
@@ -213,7 +213,7 @@ impl Drop for Slot {
 /// at most `MAX_IN_FLIGHT`.
 pub fn serve(bind: SocketAddr, router: Arc<Router>) -> anyhow::Result<Infallible> {
     let listener = TcpListener::bind(bind).map_err(|e| anyhow::anyhow!("cannot bind {bind}: {e}"))?;
-    println!("[http] listening on {bind}");
+    crate::log!("[http] listening on {bind}");
     accept_all(&listener, &router)
 }
 
@@ -222,7 +222,7 @@ fn accept_all(listener: &TcpListener, router: &Arc<Router>) -> ! {
     let mut trouble = LogLimiter::default();
     let mut log = |e: std::io::Error| {
         if let Some(line) = trouble.line(Instant::now(), &format!("[http] connection not served: {e}")) {
-            eprintln!("{line}");
+            crate::log!("{line}");
         }
     };
     loop {

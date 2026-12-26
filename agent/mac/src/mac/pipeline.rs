@@ -15,9 +15,21 @@ use crate::size::{bitrate_cap, fps_for, needs_scale, Size};
 use crate::stats::{Counters, StatsReport};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
+use std::thread::Thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const QUEUE_DEPTH: isize = 3;
+/// One of these stays with the pipeline (`LastFrame`).
+const QUEUE_DEPTH: isize = 4;
+/// How often the keepalive thread looks, and how often while a frame waits for room to go out.
+const LOOK_EVERY: Duration = Duration::from_millis(10);
+const LOOK_WHILE_HELD: Duration = Duration::from_millis(2);
+
+/// The last captured frame, as it came and as it is shown (scaled to the stream, or the same).
+struct LastFrame {
+    captured: PixBuf,
+    shown: PixBuf,
+    at: Instant,
+}
 
 #[derive(Clone, Copy)]
 struct Plan {
@@ -31,8 +43,8 @@ struct Inner {
     encoder: Mutex<Option<Encoder>>,
     /// Paces attempts to create an encoder session after one failed.
     encoder_gate: Mutex<RetryGate>,
-    last_frame: Mutex<Option<(PixBuf, Instant)>>,
-    /// Created with the first frame that needs scaling; used on the capture queue only.
+    last_frame: Mutex<Option<LastFrame>>,
+    /// Created with the first frame that needs scaling.
     scaler: Mutex<Option<Scaler>>,
     scale_failures: AtomicU64,
     last_submit: Mutex<Instant>,
@@ -40,6 +52,8 @@ struct Inner {
     last_bytes: AtomicUsize,
     /// The last captured frame was held back because the target was behind.
     held: AtomicBool,
+    /// The keepalive thread, to be woken when a frame is held back.
+    keepalive: Mutex<Option<Thread>>,
     sink: Arc<Mutex<Option<Arc<dyn FrameTarget>>>>,
     capture: Mutex<Option<Box<dyn Stream>>>,
     running: AtomicBool,
@@ -78,6 +92,7 @@ impl Pipeline {
                 last_submit: Mutex::new(now),
                 last_bytes: AtomicUsize::new(0),
                 held: AtomicBool::new(false),
+                keepalive: Mutex::new(None),
                 sink: Arc::new(Mutex::new(None)),
                 capture: Mutex::new(None),
                 running: AtomicBool::new(false),
@@ -133,7 +148,8 @@ impl Pipeline {
         };
         *inner.capture.lock().unwrap() = Some(capture);
         let me = self.clone();
-        std::thread::spawn(move || me.keepalive_loop(epoch));
+        let keepalive = std::thread::spawn(move || me.keepalive_loop(epoch));
+        *inner.keepalive.lock().unwrap() = Some(keepalive.thread().clone());
         Ok(())
     }
 
@@ -150,9 +166,30 @@ impl Pipeline {
 
     fn apply_plan(&self) -> Result<(), String> {
         let config = Self::capture_config(&self.inner.plan.lock().unwrap());
-        match self.inner.capture.lock().unwrap().as_ref() {
+        let updated = match self.inner.capture.lock().unwrap().as_ref() {
             Some(capture) => capture.update(&config),
             None => Ok(()),
+        };
+        self.rescale_last();
+        updated
+    }
+
+    /// Shows the last captured frame at the size that is wanted now: a still screen brings no other.
+    fn rescale_last(&self) {
+        let last = |frame: &LastFrame| (PixBuf::retain(frame.captured.0), frame.at);
+        let Some((captured, at)) = self.inner.last_frame.lock().unwrap().as_ref().map(last) else { return };
+        let shown = self.scaled(captured.0).unwrap_or_else(|| PixBuf::retain(captured.0));
+        if let Some(frame) = self.inner.last_frame.lock().unwrap().as_mut().filter(|frame| frame.at == at) {
+            frame.shown = shown;
+        }
+        self.hold();
+    }
+
+    /// Leaves the last frame to the keepalive thread, which sends it as soon as there is room.
+    fn hold(&self) {
+        self.inner.held.store(true, Relaxed);
+        if let Some(thread) = self.inner.keepalive.lock().unwrap().as_ref() {
+            thread.unpark();
         }
     }
 
@@ -177,6 +214,7 @@ impl Pipeline {
         self.end_black_watch();
         *inner.encoder.lock().unwrap() = None;
         *inner.last_frame.lock().unwrap() = None;
+        *inner.scaler.lock().unwrap() = None;
     }
 
     /// Ends the evidence of this run; a suspect verdict is kept unless the screen is locked now.
@@ -195,7 +233,7 @@ impl Pipeline {
             return; // a stop we asked for, or an earlier run's
         }
         let screen = inner.black.lock().unwrap().stream_stopped(system::screen_recording_granted());
-        eprintln!("[pipeline] the system stopped the capture stream; the screen now reads {screen:?}");
+        crate::log!("[pipeline] the system stopped the capture stream; the screen now reads {screen:?}");
         let target = inner.sink.lock().unwrap().clone();
         if let Some(target) = target {
             target.stream_stopped();
@@ -266,7 +304,7 @@ impl Pipeline {
             Ok(out) => Some(out),
             Err(e) => {
                 if inner.scale_failures.fetch_add(1, Relaxed) % 600 == 0 {
-                    eprintln!("[pipeline] scaling {}x{} to {}x{}: {e}", frame.w, frame.h, target.w, target.h);
+                    crate::log!("[pipeline] scaling {}x{} to {}x{}: {e}", frame.w, frame.h, target.w, target.h);
                 }
                 None
             }
@@ -288,12 +326,14 @@ impl Pipeline {
             inner.last_content_secs.store(now, Relaxed);
         }
         // 2. Keep the frame for the keepalive thread, then encode it.
-        *inner.last_frame.lock().unwrap() = Some((PixBuf::retain(pixel_buffer), at));
+        *inner.last_frame.lock().unwrap() =
+            Some(LastFrame { captured: PixBuf::retain(captured), shown: PixBuf::retain(pixel_buffer), at });
         // 3. Unless too much is waiting to go out already: the keepalive thread then encodes
         //    whatever is on the screen as soon as there is room.
-        let behind = self.behind();
-        inner.held.store(behind, Relaxed);
-        if !behind {
+        if self.behind() {
+            self.hold();
+        } else {
+            inner.held.store(false, Relaxed);
             self.submit(pixel_buffer, None);
         }
     }
@@ -328,7 +368,7 @@ impl Pipeline {
         let (w, h) =
             unsafe { (CVPixelBufferGetWidth(pixel_buffer) as i32, CVPixelBufferGetHeight(pixel_buffer) as i32) };
         let mut encoder = inner.encoder.lock().unwrap();
-        let newest = || inner.last_frame.lock().unwrap().as_ref().map(|(_, at)| *at);
+        let newest = || inner.last_frame.lock().unwrap().as_ref().map(|frame| frame.at);
         let stale = |(epoch, at)| epoch != inner.epoch.load(Relaxed) || newest() != Some(at);
         if !inner.running.load(Relaxed) || repeat.is_some_and(stale) {
             return; // stopped, restarted or overtaken meanwhile; `stop` clears the encoder under this lock
@@ -348,7 +388,7 @@ impl Pipeline {
                 }
                 Err(e) => {
                     inner.encoder_gate.lock().unwrap().failed(Instant::now());
-                    eprintln!("[pipeline] encoder: {e}");
+                    crate::log!("[pipeline] encoder: {e}");
                     return;
                 }
             }
@@ -370,10 +410,12 @@ impl Pipeline {
         // The captured frame that was repeated last, by the time of its capture.
         let mut repeated = None;
         while inner.running.load(Relaxed) && inner.epoch.load(Relaxed) == epoch {
-            std::thread::sleep(Duration::from_millis(2));
+            let waiting = inner.held.load(Relaxed);
+            std::thread::park_timeout(if waiting { LOOK_WHILE_HELD } else { LOOK_EVERY });
             // Taken before the frame is looked at: the frame that was held back is then in it.
             let held = inner.held.swap(false, Relaxed);
-            let snapshot = inner.last_frame.lock().unwrap().as_ref().map(|(pb, at)| (PixBuf::retain(pb.0), *at));
+            let snapshot =
+                inner.last_frame.lock().unwrap().as_ref().map(|frame| (PixBuf::retain(frame.shown.0), frame.at));
             let Some((pixel_buffer, captured)) = snapshot else { continue };
             let pending = inner.encoder.lock().unwrap().as_ref().map(|e| e.keyframe_pending()).unwrap_or(false);
             let ages = Ages {
@@ -391,10 +433,73 @@ impl Pipeline {
                     self.submit(pixel_buffer.0, Some((epoch, captured)));
                 }
             }
-            // One line every ten seconds while someone watches, never per frame.
+            // One line a minute while someone watches, never per frame.
             if let Some(line) = report.poll(Instant::now(), &inner.sent) {
-                println!("{line}");
+                crate::log!("{line}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::frame::EncodedFrame;
+    use std::sync::mpsc::channel;
+
+    /// A screen on which nothing moves: it delivers what the test hands it.
+    struct Still;
+    impl Stream for Still {
+        fn update(&self, _: &CaptureConfig) -> Result<(), String> {
+            Ok(())
+        }
+        fn stop(self: Box<Self>) {}
+    }
+    struct Viewer;
+    impl FrameTarget for Viewer {
+        fn send_frame(&self, _: EncodedFrame) -> bool {
+            true
+        }
+        fn behind(&self) -> bool {
+            false
+        }
+        fn stream_stopped(&self) {}
+    }
+
+    fn encodes_at(pipeline: &Pipeline, w: i32, h: i32) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            let size = pipeline.inner.encoder.lock().unwrap().as_ref().map(|e| (e.width(), e.height()));
+            if size == Some((w, h)) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        false
+    }
+
+    #[test]
+    fn a_resize_over_a_still_screen_shows_the_last_picture_at_the_new_size() {
+        let (tx, rx) = channel();
+        let tx = Mutex::new(tx);
+        let pipeline = Pipeline::from_source(Arc::new(move |_, on_frame, _| {
+            tx.lock().unwrap().send(on_frame).unwrap();
+            Ok(Box::new(Still) as Box<dyn Stream>)
+        }));
+        let start = Size { w: 1280, h: 720 };
+        pipeline.start(start, bitrate_cap(start), Arc::new(Viewer)).unwrap();
+        let on_frame = rx.recv().unwrap();
+        let mut screen: CVPixelBufferRef = std::ptr::null();
+        let attrs = cf_dict(&[(unsafe { kCVPixelBufferIOSurfacePropertiesKey }, cf_dict(&[]).0)]);
+        assert_eq!(unsafe { CVPixelBufferCreate(std::ptr::null(), 1920, 1080, 0x34323076, attrs.0, &mut screen) }, 0);
+        let screen = PixBuf(screen);
+        on_frame(screen.0, Instant::now());
+        assert!(encodes_at(&pipeline, 1280, 720));
+        for (w, h) in [(960, 540), (1920, 1080)] {
+            let size = Size { w, h };
+            pipeline.resize(size, bitrate_cap(size)).unwrap();
+            assert!(encodes_at(&pipeline, w as i32, h as i32), "{w}x{h}");
+        }
+        pipeline.stop();
     }
 }

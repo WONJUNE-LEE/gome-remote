@@ -3,15 +3,6 @@
 //! Control is Control, Alt is Option, the Windows/Meta key is Command (spec D4).
 //! A code that is not in the table is dropped by the caller.
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KeyAction {
-    /// Post this virtual key code.
-    Code(u16),
-    /// The Windows Hangul/English key: one Caps Lock tap, which macOS maps to the
-    /// 한/A input-source switch (spec D4, O3).
-    CapsLockTap,
-}
-
 pub const KEY_CAPS_LOCK: u16 = 57;
 
 const TABLE: &[(&str, u16)] = &[
@@ -130,11 +121,10 @@ const TABLE: &[(&str, u16)] = &[
     ("ArrowUp", 126),
 ];
 
-pub fn lookup(code: &str) -> Option<KeyAction> {
-    if code == "Lang1" || code == "HangulMode" {
-        return Some(KeyAction::CapsLockTap);
-    }
-    TABLE.iter().find(|(name, _)| *name == code).map(|(_, key)| KeyAction::Code(*key))
+/// The virtual key code. The Hangul key has none: the page sends the Mac's own shortcut for the
+/// input source in its place.
+pub fn lookup(code: &str) -> Option<u16> {
+    TABLE.iter().find(|(name, _)| *name == code).map(|(_, key)| *key)
 }
 
 /// The physical key and Shift state that type `c` on the ABC/US layout (virtual key code,
@@ -185,10 +175,7 @@ pub fn us_key(c: char) -> Option<(u16, bool)> {
             (name.into(), shift)
         }
     };
-    match lookup(&code) {
-        Some(KeyAction::Code(key)) => Some((key, shift)),
-        _ => None,
-    }
+    lookup(&code).map(|key| (key, shift))
 }
 
 /// Shift, Control, Option, Command and Caps Lock change the flags of every later event.
@@ -235,7 +222,7 @@ mod tests {
             ("Backquote", 50),
             ("IntlBackslash", 10),
         ] {
-            assert_eq!(lookup(code), Some(KeyAction::Code(key)), "{code}");
+            assert_eq!(lookup(code), Some(key), "{code}");
         }
     }
 
@@ -342,26 +329,30 @@ mod tests {
 
     #[test]
     fn modifiers_keep_their_physical_positions() {
-        assert_eq!(lookup("ControlLeft"), Some(KeyAction::Code(59)));
-        assert_eq!(lookup("AltLeft"), Some(KeyAction::Code(58)), "Alt is Option");
-        assert_eq!(lookup("AltRight"), Some(KeyAction::Code(61)));
-        assert_eq!(lookup("MetaLeft"), Some(KeyAction::Code(55)), "Windows key is Command");
-        assert_eq!(lookup("MetaRight"), Some(KeyAction::Code(54)));
-        assert_eq!(lookup("ShiftRight"), Some(KeyAction::Code(60)));
-        assert_eq!(lookup("CapsLock"), Some(KeyAction::Code(KEY_CAPS_LOCK)));
-    }
-
-    #[test]
-    fn both_spellings_of_the_hangul_key_become_one_caps_lock_tap() {
-        assert_eq!(lookup("Lang1"), Some(KeyAction::CapsLockTap));
-        assert_eq!(lookup("HangulMode"), Some(KeyAction::CapsLockTap));
+        assert_eq!(lookup("ControlLeft"), Some(59));
+        assert_eq!(lookup("AltLeft"), Some(58), "Alt is Option");
+        assert_eq!(lookup("AltRight"), Some(61));
+        assert_eq!(lookup("MetaLeft"), Some(55), "Windows key is Command");
+        assert_eq!(lookup("MetaRight"), Some(54));
+        assert_eq!(lookup("ShiftRight"), Some(60));
+        assert_eq!(lookup("CapsLock"), Some(KEY_CAPS_LOCK));
     }
 
     #[test]
     fn unknown_codes_are_dropped() {
-        for code in
-            ["", "Unidentified", "keya", "KeyAA", "Lang2", "PrintScreen", "Pause", "F21", "MediaPlayPause", "Key A"]
-        {
+        for code in [
+            "",
+            "Unidentified",
+            "keya",
+            "KeyAA",
+            "Lang1",
+            "HangulMode",
+            "PrintScreen",
+            "Pause",
+            "F21",
+            "MediaPlayPause",
+            "Key A",
+        ] {
             assert_eq!(lookup(code), None, "{code:?}");
         }
     }

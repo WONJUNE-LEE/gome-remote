@@ -9,6 +9,7 @@ pub mod frame;
 pub mod http;
 pub mod keepalive;
 pub mod keymap;
+pub mod log;
 pub mod log_cap;
 pub mod log_limit;
 pub mod paths;

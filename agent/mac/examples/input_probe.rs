@@ -12,7 +12,6 @@
 //! to the screen centre where the double click selects a word under it.
 #[cfg(target_os = "macos")]
 fn main() {
-    use gome_agent::keymap::KeyAction;
     use gome_agent::mac::inject::Injector;
     use gome_agent::protocol::{Button, InputMsg};
     use std::time::Duration;
@@ -27,7 +26,7 @@ fn main() {
         std::thread::sleep(Duration::from_secs(1));
     }
     let pause = || std::thread::sleep(Duration::from_millis(300));
-    let key = |code, down| InputMsg::Key { action: KeyAction::Code(code), down };
+    let key = |key, down| InputMsg::Key { key, down };
 
     // Command+A: select everything that is there already.
     injector.handle(key(55, true));

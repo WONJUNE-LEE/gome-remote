@@ -76,7 +76,7 @@ impl Platform for System {
     fn wake_display(&self) -> Box<dyn Any + Send> {
         let lock = WakeLock::acquire();
         if !WakeLock::wait_for_display(DISPLAY_WAKE_WAIT) {
-            eprintln!("[session] the display did not wake within {DISPLAY_WAKE_WAIT:?}");
+            crate::log!("[session] the display did not wake within {DISPLAY_WAKE_WAIT:?}");
         }
         Box::new(lock)
     }

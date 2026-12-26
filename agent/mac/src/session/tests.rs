@@ -1063,7 +1063,7 @@ fn texts_after_a_while(rig: &Rig, peer: usize) -> Vec<String> {
 
 /// How many times the fake input was asked to post the V key.
 fn injected_vs(log: &Log) -> usize {
-    log.all().iter().filter(|l| l.starts_with("input") && l.contains("Code(9)")).count()
+    log.all().iter().filter(|l| l.starts_with("input") && l.contains("key: 9")).count()
 }
 
 #[test]
