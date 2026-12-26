@@ -7,7 +7,7 @@ import {
   RIGHT_ALT_KEYSYM,
   swapKeysym,
 } from "./agent-input";
-import { MAX_CLIPBOARD_BYTES, isPasteKey, utf8Length } from "./clipboard-sync";
+import { MAX_CLIPBOARD_BYTES, utf8Length } from "./clipboard-sync";
 import type { RemoteSession } from "./remote-session";
 
 export interface GuacamoleDeps {
@@ -23,7 +23,8 @@ export interface GuacamoleDeps {
   // Everything sent to the remote waits behind a paste in progress (the paste barrier).
   // `paste`: this is the paste key going down.
   gate(run: () => void, paste?: boolean): void;
-  onPasteKey(event: KeyboardEvent): void;
+  // Answers whether the key pastes.
+  onPasteKey(event: KeyboardEvent): boolean | undefined;
   // Set only where there is a local clipboard; otherwise the remote one is not handled.
   // `undefined` is a text over the size limit.
   onClipboard?(text: string | undefined): void;
@@ -132,9 +133,9 @@ export function createGuacamoleSession(deps: GuacamoleDeps): GuacamoleSession {
     surface.addEventListener(
       "keydown",
       (event: KeyboardEvent) => {
-        pasteKey = isPasteKey(event);
+        pasteKey = false;
         try {
-          deps.onPasteKey(event);
+          pasteKey = deps.onPasteKey(event) === true;
         } catch {
           // the paste decision failing must not lose the key
         }

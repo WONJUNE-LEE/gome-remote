@@ -863,6 +863,8 @@ test("notice_text_is_the_approved_korean_copy", () => {
       "locked-empty": "입력할 텍스트가 없습니다",
       "bridge-refused": "클립보드에 접근하지 못했습니다",
       "read-timeout": "클립보드를 제때 읽지 못했습니다",
+      "remote-newer":
+        "원격에서 복사한 것을 붙여넣었습니다. 이 PC의 파일은 위의 붙여넣기 버튼으로 보내세요",
       "unsupported-chars": "이 화면은 한글 같은 문자를 붙여넣을 수 없습니다",
     },
   );
@@ -979,7 +981,10 @@ test("what was copied last is pasted: files here, or something on the remote com
     copy(r);
     await r.answer(copied("old"));
     assert.equal(await press(r, copied("old")), "V");
+    assert.equal(await press(r, copied("old")), "V");
     assert.deepEqual(calls, []);
+    // Said once: the copy keys may have copied nothing.
+    assert.equal(r.notices.filter((n) => n === "remote-newer").length, 1);
     // Copied again here, or asked for with the button: these files.
     assert.equal(await press(r, copied("new")), "");
     r.s.filesDone(false);

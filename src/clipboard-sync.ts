@@ -12,7 +12,11 @@ export const PASTE_BARRIER_MS = 500;
 export const FOCUS_RETRY_MS = 150;
 
 export type NoticeKey =
-  SkipReason | "bridge-refused" | "read-timeout" | "unsupported-chars";
+  | SkipReason
+  | "bridge-refused"
+  | "read-timeout"
+  | "unsupported-chars"
+  | "remote-newer";
 
 export const NOTICE_TEXT: Record<NoticeKey, string> = {
   "too-large": "클립보드가 너무 커서(64 KiB 초과) 동기화하지 못했습니다",
@@ -21,6 +25,8 @@ export const NOTICE_TEXT: Record<NoticeKey, string> = {
   "locked-empty": "입력할 텍스트가 없습니다",
   "bridge-refused": "클립보드에 접근하지 못했습니다",
   "read-timeout": "클립보드를 제때 읽지 못했습니다",
+  "remote-newer":
+    "원격에서 복사한 것을 붙여넣었습니다. 이 PC의 파일은 위의 붙여넣기 버튼으로 보내세요",
   "unsupported-chars": "이 화면은 한글 같은 문자를 붙여넣을 수 없습니다",
 };
 
@@ -36,11 +42,6 @@ export interface PasteKeyEvent {
   shiftKey: boolean;
   altKey: boolean;
 }
-
-// The key that pastes, whatever is held with it.
-export const isPasteKey = (e: { code: string; key: string }): boolean =>
-  ["KeyV", "Insert"].includes(e.code) ||
-  ["v", "insert"].includes(e.key.toLowerCase());
 
 // The keys that copy on a computer that is not a Mac.
 const isCopyShortcut = (e: PasteKeyEvent): boolean =>
@@ -107,7 +108,8 @@ export interface ClipboardSync {
   setRemoteLocked(locked: boolean): void;
   remoteClipboard(text: string, concealed: boolean): void;
   remoteSkipped(reason: SkipReason): void;
-  pasteShortcut(event: PasteKeyEvent): void;
+  // Every key that goes down; answers whether it is the paste shortcut.
+  pasteShortcut(event: PasteKeyEvent): boolean;
   pasteFromMenu(press: () => void): void;
   // `paste`: this is the paste key itself, which files take the place of.
   gate(run: () => void, paste?: boolean): void;
@@ -146,6 +148,7 @@ export function createClipboardSync(deps: SyncDeps): ClipboardSync {
   let filesComing = false;
   // The local files that were there before something was copied on the remote computer.
   let older: string | undefined;
+  let toldOlder: string | undefined;
   // The refusal a focus trigger already told the user about, so one text is not repeated.
   let refused: string | undefined;
   let epoch = 0;
@@ -203,7 +206,13 @@ export function createClipboardSync(deps: SyncDeps): ClipboardSync {
     if (result.files) {
       // Nothing is sent before it is pasted; a lock screen takes none.
       if (!paste || locked || !deps.sendFiles) return;
-      if (result.files.id === older && !read.menu) return;
+      if (result.files.id === older && !read.menu) {
+        // On Ubuntu this is a guess from the copy keys, which also stop a program.
+        if (deps.target === "other" && toldOlder !== older)
+          deps.notify("remote-newer");
+        toldOlder = older;
+        return;
+      }
       held = held.filter((item) => !item.paste);
       filesComing = true;
       deps.sendFiles(result.files, filesThere);
@@ -372,9 +381,11 @@ export function createClipboardSync(deps: SyncDeps): ClipboardSync {
       deps.notify(reason);
     },
     pasteShortcut(event) {
-      if (isPasteShortcut(event, deps.target)) openBarrier();
+      const paste = isPasteShortcut(event, deps.target);
+      if (paste) openBarrier();
       // A Mac says itself when something was copied there.
       else if (deps.target === "other" && isCopyShortcut(event)) remoteCopied();
+      return paste;
     },
     pasteFromMenu(press) {
       // An explicit user action: always opens the barrier and reads, whatever the focus

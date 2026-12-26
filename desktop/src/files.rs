@@ -33,8 +33,8 @@ const NOT_SENT: &str = "파일을 보내지 못했습니다. 연결을 확인해
 pub struct Files {
     /// The files the page was last told of, under the name it knows them by.
     offer: Mutex<Option<(String, Vec<PathBuf>)>>,
-    /// The target the last paste went to, and what it was.
-    sent: Mutex<Option<(String, u64)>>,
+    /// The target the last paste went to, its id and what it was.
+    sent: Mutex<Option<(String, String, u64)>>,
     /// Raised by every paste and every cancellation; an older paste stops.
     run: AtomicU64,
 }
@@ -153,7 +153,9 @@ pub async fn send(app: &AppHandle, target: &str, id: &str, again: bool) -> Value
     let run = shared.files.run.fetch_add(1, SeqCst) + 1;
     let offer = shared.files.offer.lock().unwrap().clone();
     let result = match offer {
-        Some((offered, paths)) if offered == id => transfer(app, target, run, paths, again).await,
+        Some((offered, paths)) if offered == id => {
+            transfer(app, target, run, paths, id, again).await
+        }
         _ => Err(Stop::Failed(
             "복사한 파일이 바뀌었습니다. 다시 붙여넣으세요.".into(),
         )),
@@ -170,24 +172,31 @@ async fn transfer(
     target: &str,
     run: u64,
     paths: Vec<PathBuf>,
+    id: &str,
     again: bool,
 ) -> Result<(), Stop> {
-    let entries = tokio::task::spawn_blocking(move || list(&paths))
+    let files = &app.state::<Shared>().files;
+    let last = files.sent.lock().unwrap().clone().filter(|_| again);
+    let listed = tokio::task::spawn_blocking(move || list(&paths))
         .await
-        .map_err(|_| Stop::Failed(NOT_SENT.into()))?
-        .map_err(Stop::Failed)?;
+        .map_err(|_| Stop::Failed(NOT_SENT.into()))?;
+    let entries = match (listed, &last) {
+        (Ok(entries), _) => entries,
+        // Moved or deleted here since; the remote computer still has them.
+        (Err(_), Some((to, sent, _))) if to == target && sent == id => return Ok(()),
+        (Err(error), _) => return Err(Stop::Failed(error)),
+    };
     if entries.is_empty() {
         return Err(Stop::Failed("붙여넣을 수 있는 파일이 없습니다.".into()));
     }
-    let files = &app.state::<Shared>().files;
-    let this = Some((target.to_string(), fingerprint(&entries)));
-    if again && *files.sent.lock().unwrap() == this {
+    let print = fingerprint(&entries);
+    if last.is_some_and(|(to, _, sent)| to == target && sent == print) {
         return Ok(());
     }
     let upload = Upload::new(app, target, run).ok_or_else(|| Stop::Failed(NOT_SENT.into()))?;
     let result = upload.all(&entries).await;
     if result.is_ok() {
-        *files.sent.lock().unwrap() = this;
+        *files.sent.lock().unwrap() = Some((target.to_string(), id.to_string(), print));
     } else {
         let _ = upload.ask(reqwest::Method::DELETE, Vec::new()).await;
     }

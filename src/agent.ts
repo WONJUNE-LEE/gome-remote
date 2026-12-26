@@ -41,7 +41,8 @@ export interface AgentDeps {
   // The client is not a Mac: Alt is sent as Command and the Windows key as Option.
   swapKeys?: boolean;
   // A key-down is about to be sent (before it is): the paste barrier decides here.
-  onPasteKey?(event: KeyboardEvent): void;
+  // Answers whether it is the paste shortcut.
+  onPasteKey?(event: KeyboardEvent): boolean | undefined;
   // The input channel opened.
   onChannelOpen?(): void;
   // Anything the agent sends besides `replaced` (which ends the session by itself).
@@ -259,9 +260,10 @@ export function createAgentSession(deps: AgentDeps): AgentSession {
       if (local === "CapsLock" || (down && !event.repeat)) switchInput();
       return;
     }
+    let paste = false;
     if (down)
       try {
-        deps.onPasteKey?.(event);
+        paste = deps.onPasteKey?.(event) === true;
       } catch {
         // the paste decision failing must not lose the key
       }
@@ -278,10 +280,7 @@ export function createAgentSession(deps: AgentDeps): AgentSession {
     const code = swapCode(local, !!deps.swapKeys);
     if (down) pressedKeys.add(code);
     else pressedKeys.delete(code);
-    send(
-      message.key(code, down),
-      down && (local === "KeyV" || local === "Insert"),
-    );
+    send(message.key(code, down), paste);
   };
   const onKeyDown = onKey(true);
   const onKeyUp = onKey(false);

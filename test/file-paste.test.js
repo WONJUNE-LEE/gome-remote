@@ -219,10 +219,15 @@ test("Ctrl+V with files copied sends the files first and pastes after them", asy
   guacamole.onkeyup(V);
   guacamole.onkeydown(V);
   assert.equal(sent(), "+ctrl -v");
+  // Typing goes on meanwhile, the letter v too.
+  surface.dispatchEvent({ ...down, ctrlKey: false, keysym: V });
+  await v.settle();
+  assert.equal(sent(), "+ctrl -v +v");
   sends[2].resolve({ ok: false });
   await v.settle();
-  guacamole.onkeydown(V);
-  assert.equal(sent(), "+ctrl -v +v");
+  surface.dispatchEvent(down);
+  await v.settle();
+  assert.equal(sends.length, 4, "a paste that failed can be tried again");
 });
 
 test("a computer that takes no files pastes what it has itself", async () => {
