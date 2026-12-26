@@ -23,7 +23,8 @@
     { "type": "clipboard-skipped", "reason": "too-large" },
     { "type": "clipboard-skipped", "reason": "read-denied" },
     { "type": "clipboard-skipped", "reason": "locked-multiline" },
-    { "type": "clipboard-skipped", "reason": "locked-empty" }
+    { "type": "clipboard-skipped", "reason": "locked-empty" },
+    { "type": "clipboard-other" }
   ],
   "noticeFrame": "text",
   "status": [

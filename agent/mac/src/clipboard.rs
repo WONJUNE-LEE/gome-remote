@@ -69,6 +69,8 @@ pub trait Board: Send + Sync {
     fn write(&self, text: &str, concealed: bool) -> i64;
     /// Replaces the contents with these files, for this Mac only; false when it did not work.
     fn write_files(&self, files: &[PathBuf]) -> bool;
+    /// The contents are what `write_files` put there.
+    fn holds_pasted_files(&self) -> bool;
     /// `IOConsoleLocked` (D5), not the CGS screen-lock flag.
     fn console_locked(&self) -> bool;
 }
@@ -219,7 +221,7 @@ impl ClipState {
         }
         match board.read() {
             PasteRead::Denied => skipped(protocol::SkipReason::ReadDenied, None),
-            PasteRead::NoText => None,
+            PasteRead::NoText => (!board.holds_pasted_files()).then(|| protocol::NOTICE_OTHER.to_string()),
             PasteRead::Text { text, .. } if text.is_empty() => None,
             PasteRead::Text { text, .. } if text.len() > MAX_TEXT => {
                 skipped(protocol::SkipReason::TooLarge, Some(text.len()))
@@ -319,6 +321,8 @@ pub(crate) mod tests {
     #[derive(Default)]
     pub(crate) struct FakeBoard {
         count: std::sync::atomic::AtomicI64,
+        /// The change count of the last `write_files`; 0 is no write.
+        pasted: std::sync::atomic::AtomicI64,
         access: std::sync::Mutex<Option<Access>>,
         read: std::sync::Mutex<Option<PasteRead>>,
         locked: std::sync::atomic::AtomicBool,
@@ -402,8 +406,13 @@ pub(crate) mod tests {
             self.writes.lock().unwrap().push((text.to_string(), concealed));
             self.bump()
         }
-        fn write_files(&self, _files: &[PathBuf]) -> bool {
-            false
+        fn write_files(&self, files: &[PathBuf]) -> bool {
+            *self.read.lock().unwrap() = Some(PasteRead::NoText);
+            self.pasted.store(self.bump(), std::sync::atomic::Ordering::SeqCst);
+            !files.is_empty()
+        }
+        fn holds_pasted_files(&self) -> bool {
+            self.pasted.load(std::sync::atomic::Ordering::SeqCst) == self.change_count()
         }
         fn console_locked(&self) -> bool {
             self.locked.load(std::sync::atomic::Ordering::SeqCst)
@@ -653,18 +662,20 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn no_text_and_empty_text_are_silent() {
+    fn an_image_is_announced_and_empty_text_and_files_from_the_page_are_not() {
         let board = FakeBoard::default();
         let mut state = ClipState::new();
         state.tick(&board);
         state.watch(&board, true);
+        assert!(board.write_files(&[PathBuf::from("/a")]));
+        assert!(state.tick(&board).is_empty());
         board.set_read(PasteRead::NoText);
         board.bump();
-        assert!(state.tick(&board).is_empty());
+        assert_eq!(state.tick(&board), vec![protocol::NOTICE_OTHER.to_string()]);
         board.set_read(text(""));
         board.bump();
         assert!(state.tick(&board).is_empty());
-        assert_eq!(board.reads(), 2);
+        assert_eq!(board.reads(), 3);
     }
 
     #[test]

@@ -54,7 +54,8 @@ function bridge(platform) {
     onViewerAction: on("viewer-action"),
     readClipboard: () => call("readClipboard"),
     writeClipboard: (text, opts) => call("writeClipboard", { text, opts }),
-    sendFiles: (target, files) => call("sendFiles", { target, files }),
+    sendFiles: (target, files, again) =>
+      call("sendFiles", { target, files, again }),
     cancelFiles: () => call("cancelFiles"),
     onFileProgress: on("file-progress"),
     keyCaptureSupported: platform === "windows",

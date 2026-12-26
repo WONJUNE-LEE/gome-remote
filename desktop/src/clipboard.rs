@@ -93,6 +93,22 @@ impl Clipboard {
     }
 }
 
+/// Changes with every copy.
+#[cfg(windows)]
+pub fn serial() -> u64 {
+    clipboard_win::seq_num().map_or(0, |serial| serial.get().into())
+}
+
+#[cfg(target_os = "macos")]
+pub fn serial() -> u64 {
+    objc2_app_kit::NSPasteboard::generalPasteboard().changeCount() as u64
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+pub fn serial() -> u64 {
+    0
+}
+
 fn refused(reason: &str) -> Value {
     json!({ "ok": false, "reason": reason })
 }

@@ -7,7 +7,7 @@ import {
   RIGHT_ALT_KEYSYM,
   swapKeysym,
 } from "./agent-input";
-import { MAX_CLIPBOARD_BYTES, utf8Length } from "./clipboard-sync";
+import { MAX_CLIPBOARD_BYTES, isPasteKey, utf8Length } from "./clipboard-sync";
 import type { RemoteSession } from "./remote-session";
 
 export interface GuacamoleDeps {
@@ -21,7 +21,8 @@ export interface GuacamoleDeps {
   onConnected(): void;
   onEnded(): void;
   // Everything sent to the remote waits behind a paste in progress (the paste barrier).
-  gate(run: () => void): void;
+  // `paste`: this is the paste key going down.
+  gate(run: () => void, paste?: boolean): void;
   onPasteKey(event: KeyboardEvent): void;
   // Set only where there is a local clipboard; otherwise the remote one is not handled.
   // `undefined` is a text over the size limit.
@@ -37,6 +38,9 @@ export interface GuacamoleSession extends RemoteSession {
 }
 
 const V = 0x76;
+// Shift, Control, Caps Lock, Meta, Alt, Super and Hyper, and AltGr.
+const isModifier = (keysym: number) =>
+  (keysym >= 0xffe1 && keysym <= 0xffee) || keysym === 0xfe03;
 
 export function createGuacamoleSession(deps: GuacamoleDeps): GuacamoleSession {
   const { toMac, gate } = deps;
@@ -54,10 +58,10 @@ export function createGuacamoleSession(deps: GuacamoleDeps): GuacamoleSession {
   let mouseState: any;
   let closed = false;
 
-  const whenActive = (run: () => void) =>
+  const whenActive = (run: () => void, paste = false) =>
     gate(() => {
       if (deps.active()) run();
-    });
+    }, paste);
   const press = (...keysyms: number[]) => {
     for (const keysym of keysyms) client.sendKeyEvent(1, keysym);
     for (const keysym of keysyms.reverse()) client.sendKeyEvent(0, keysym);
@@ -121,11 +125,14 @@ export function createGuacamoleSession(deps: GuacamoleDeps): GuacamoleSession {
   }
 
   function listenToKeyboard() {
+    // The key that went down last pastes.
+    let pasteKey = false;
     // Before the Guacamole keyboard's own listener, so the paste barrier is open when that one
     // sends the V: registered first, and for the capture phase as it is.
     surface.addEventListener(
       "keydown",
       (event: KeyboardEvent) => {
+        pasteKey = isPasteKey(event);
         try {
           deps.onPasteKey(event);
         } catch {
@@ -145,9 +152,12 @@ export function createGuacamoleSession(deps: GuacamoleDeps): GuacamoleSession {
             whenActive(() => press(RIGHT_ALT_KEYSYM));
         });
     keyboard = new Guacamole.Keyboard(surface);
+    // Guacamole may press the modifiers it had missed first, in the event of the V.
     const send = (down: 0 | 1) => (keysym: number) => {
       const sent = remoteKeysym(keysym);
-      if (sent !== undefined) whenActive(() => client.sendKeyEvent(down, sent));
+      if (sent === undefined) return;
+      const paste = down === 1 && pasteKey && !isModifier(sent);
+      whenActive(() => client.sendKeyEvent(down, sent), paste);
     };
     const keyDown = send(1);
     keyboard.onkeydown = (keysym: number) => {

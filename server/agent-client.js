@@ -9,7 +9,7 @@ import http from "node:http";
 export const STATUS_TIMEOUT_MS = 2_000;
 export const STATUS_TTL_MS = 10_000;
 export const SESSION_TIMEOUT_MS = 10_000;
-export const FILES_TIMEOUT_MS = 10_000;
+export const FILES_TIMEOUT_MS = 35_000;
 const MAX_RESPONSE_BYTES = 128 * 1024;
 
 // kind "rejected": the agent refuses for a state reason, `code` is "permission".

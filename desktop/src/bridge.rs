@@ -11,7 +11,7 @@ use url::Url;
 use crate::{
     address,
     app::{self, Shared},
-    files, menu, updater,
+    clipboard, files, menu, updater,
 };
 
 /// The initialization script of the window's main frame.
@@ -129,7 +129,7 @@ pub async fn desktop_call(
             let focused = focused(&window);
             match shared.clipboard.files(focused) {
                 Some(paths) => json!({
-                    "ok": true, "text": "", "concealed": false, "files": shared.files.offer(paths),
+                    "ok": true, "text": "", "concealed": false, "files": shared.files.offer(clipboard::serial(), paths),
                 }),
                 None => shared.clipboard.read(focused),
             }
@@ -144,7 +144,7 @@ pub async fn desktop_call(
             {
                 return Err(invalid("target"));
             }
-            files::send(app, target, id).await
+            files::send(app, target, id, args["again"] == true).await
         }
         "cancelFiles" => {
             shared.files.cancel();

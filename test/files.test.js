@@ -41,7 +41,7 @@ const mac = {
 const frame = (head, data = "") =>
   Buffer.concat([Buffer.from(`${JSON.stringify(head)}\n`), Buffer.from(data)]);
 
-async function fixture(t, { target, agentStatus = 200, idleMs }) {
+async function fixture(t, { target, agentStatus = 200, idleMs, stepMs }) {
   const seen = [];
   const fake = http.createServer(async (req, res) => {
     const chunks = [];
@@ -73,7 +73,7 @@ async function fixture(t, { target, agentStatus = 200, idleMs }) {
         address: () => ({ host: "127.0.0.1", port: fake.address().port }),
         log,
       }),
-      linuxFiles: createLinuxFiles({ log, idleMs }),
+      linuxFiles: createLinuxFiles({ log, idleMs, stepMs }),
       log,
     },
   );
@@ -283,6 +283,30 @@ test(
         FILES_MESSAGES.unavailable,
       ]);
     }
+  },
+);
+
+test(
+  "a Linux program that ends or hangs in the middle fails the rest of its batch",
+  { skip: !posix },
+  async (t) => {
+    // Takes one frame, then ends; the second kind answers nothing at all.
+    const once = `process.stdin.once("data", () => { console.log('{"ok":true}'); process.exit(); })`;
+    const f = await fixture(t, {
+      target: linux([process.execPath, "-e", once]),
+    });
+    const small = frame({ path: ["a"], offset: 0 }, "x");
+    assert.deepEqual(await f.call("PUT", small), [204, ""]);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const gone = [409, FILES_MESSAGES.unavailable];
+    assert.deepEqual(await f.call("PUT", small), gone);
+    assert.deepEqual(await f.call("POST"), gone);
+    assert.deepEqual(await f.call("DELETE"), [204, ""]);
+    const hung = await fixture(t, {
+      target: linux(["/bin/sleep", "60"]),
+      stepMs: 100,
+    });
+    assert.deepEqual(await hung.call("PUT", small), gone);
   },
 );
 

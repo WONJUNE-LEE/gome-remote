@@ -88,6 +88,10 @@ pub fn clipboard_notice(text: &str, concealed: bool) -> String {
     format!(r#"{{"type":"clipboard","text":{text},"concealed":{concealed}}}"#)
 }
 
+/// Something that is not text was copied on the Mac: it stays there, and is newer than what the
+/// page's computer holds.
+pub const NOTICE_OTHER: &str = r#"{"type":"clipboard-other"}"#;
+
 pub fn skipped_notice(reason: SkipReason) -> String {
     format!(r#"{{"type":"clipboard-skipped","reason":"{}"}}"#, reason.as_str())
 }

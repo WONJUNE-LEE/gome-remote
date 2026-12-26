@@ -19,6 +19,8 @@ interface Target {
   persistent: boolean;
   online: boolean;
   ready: boolean;
+  // Files can be pasted into it.
+  files?: true;
   // Present for an online agent target only.
   agent?: AgentTargetState;
 }
@@ -76,10 +78,11 @@ interface DesktopBridge extends NativeBridge {
     opts?: { concealed?: boolean },
   ): Promise<ClipboardWrite>;
   // Version 8. Sends the files readClipboard told of to a target's clipboard; no error when
-  // it was cancelled.
+  // it was cancelled. `again`: its clipboard still holds what was sent last.
   sendFiles?(
     target: string,
     files: string,
+    again: boolean,
   ): Promise<{ ok: true } | { ok: false; error?: string }>;
   cancelFiles?(): Promise<void>;
   onFileProgress?(

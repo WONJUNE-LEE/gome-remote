@@ -81,6 +81,9 @@ mod bench {
         fn write_files(&self, _files: &[std::path::PathBuf]) -> bool {
             false
         }
+        fn holds_pasted_files(&self) -> bool {
+            false
+        }
         fn console_locked(&self) -> bool {
             false
         }

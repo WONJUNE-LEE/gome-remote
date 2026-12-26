@@ -469,10 +469,12 @@ own, so that device must run Tailscale.
   Explorer and paste them with the same keys as text. The app sends them first, up to 10 GB at a
   time, with a progress bar and **취소** when it takes a moment, and then presses the paste keys
   on the remote computer. If you clicked or typed something else meanwhile it does not, and
-  says to paste once more. Copying alone sends nothing. The files go through the gateway to
+  says to paste once more. Copying alone sends nothing. Whatever was copied last is pasted: after
+  something was copied on the remote computer (on Ubuntu, with the keyboard), files copied here
+  earlier are left alone until they are copied again or pasted with **붙여넣기**. The files go through the gateway to
   `~/.cache/gome-remote/files` on Ubuntu and `~/Library/Caches/Gome Remote Agent/files` on the
   Mac, where the last paste stays until the next one (earlier ones go after an hour). Links inside
-  a folder are left out. Files copied on the remote computer do not come back this way.
+  a folder are left out, and a second file of the same name becomes "name (2)". Files copied on the remote computer do not come back this way.
 - Mac (agent) clipboard writes are current-host-only (Universal Clipboard does not carry
   them to other Apple devices). Text the Mac marks as concealed (password managers) is passed on
   with the matching mark where the system allows it, and so is text copied from a password manager

@@ -318,7 +318,8 @@ export function createViewer(home: Home) {
     const swapKeys = toMac && !clientIsMac();
     let thisSync: ClipboardSync | undefined;
     // Everything sent to the remote waits behind a paste in progress (the paste barrier).
-    const gate = (run: () => void) => (thisSync ? thisSync.gate(run) : run());
+    const gate = (run: () => void, paste?: boolean) =>
+      thisSync ? thisSync.gate(run, paste) : run();
     const onPasteKey = (event: KeyboardEvent) => thisSync?.pasteShortcut(event);
     const onConnected = mine(() => {
       flow.connected();
@@ -355,6 +356,7 @@ export function createViewer(home: Home) {
           if (m.type === "lock") thisSync?.setRemoteLocked(m.locked);
           else if (m.type === "clipboard")
             thisSync?.remoteClipboard(m.text, m.concealed);
+          else if (m.type === "clipboard-other") thisSync?.remoteCopied();
           else thisSync?.remoteSkipped(m.reason);
         }),
       });
@@ -388,13 +390,15 @@ export function createViewer(home: Home) {
         remote: opened,
         target: toMac ? (swapKeys ? "mac-swapped" : "mac") : "other",
         notify: mine((key) => showNotice(NOTICE_TEXT[key])),
-        sendFiles: mine((files) => {
-          void filePaste.start(files, {
-            target: target.id,
-            sent: (files) => thisSync?.filesSent(files),
-            paste: () => opened.pasteShortcut(),
-          });
-        }),
+        sendFiles: target.files
+          ? mine((files, again) => {
+              void filePaste.start(files, again, {
+                target: target.id,
+                done: (sent) => thisSync?.filesDone(sent),
+                paste: () => opened.pasteShortcut(),
+              });
+            })
+          : undefined,
         setTimeout: ((callback: () => void, ms?: number) =>
           setTimeout(callback, ms)) as typeof setTimeout,
         clearTimeout: ((id?: ReturnType<typeof setTimeout>) =>

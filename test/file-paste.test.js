@@ -13,8 +13,8 @@ function rig() {
   const sends = [];
   const timers = [];
   const paste = createFilePaste({
-    send: (target, files) =>
-      new Promise((resolve) => sends.push({ target, files, resolve })),
+    send: (target, files, again) =>
+      new Promise((resolve) => sends.push({ target, files, again, resolve })),
     cancel: () => log.push("cancel"),
     progress: (...args) => log.push(["progress", ...args]),
     notify: (text) => log.push(["notice", text]),
@@ -22,14 +22,15 @@ function rig() {
   });
   const into = {
     target: "linux",
-    sent: (files) => log.push(`sent ${files.id}`),
+    done: (sent) => log.push(sent ? "sent" : "not sent"),
     paste: () => log.push("paste"),
   };
   return {
     paste,
     log,
     sends,
-    start: (files = FILES) => void paste.start(files, into),
+    start: (files = FILES, again = false) =>
+      void paste.start(files, again, into),
     fire(ms) {
       for (const timer of timers.splice(0))
         if (timer.ms === ms) timer.callback();
@@ -49,15 +50,15 @@ test("the paste keys are pressed once the files are there and the keys here are 
   press(r, "ControlLeft");
   press(r, "KeyV");
   r.start();
-  assert.deepEqual(plain(r.sends.map((s) => [s.target, s.files])), [
-    ["linux", "f1"],
+  assert.deepEqual(plain(r.sends.map((s) => [s.target, s.files, s.again])), [
+    ["linux", "f1", false],
   ]);
   await r.finish();
   assert.deepEqual(r.log, [], "Control and V are still held");
   r.paste.keyup({ code: "KeyV" });
   r.paste.keyup({ code: "ControlLeft" });
   await tick();
-  assert.deepEqual(plain(r.log), [["progress"], "sent f1", "paste"]);
+  assert.deepEqual(plain(r.log), [["progress"], "sent", "paste"]);
 });
 
 test("a keyup that never comes holds the paste back for a moment only", async () => {
@@ -79,7 +80,7 @@ test("a key or click meanwhile leaves the paste to the person; the paste keys ag
     r.start();
     meanwhile(r);
     await r.finish();
-    assert.deepEqual(r.log.slice(-2), ["sent f1", ["notice", PASTE_AGAIN]]);
+    assert.deepEqual(r.log.slice(-2), ["sent", ["notice", PASTE_AGAIN]]);
   }
   const r = rig();
   r.start();
@@ -104,6 +105,7 @@ test("progress shows only for a paste that takes a while, and goes at its end", 
     ["progress", "파일 2개 보내는 중", 0],
     ["progress", null, 0.25],
     ["progress"],
+    "not sent",
     ["notice", "공간 부족"],
   ]);
 });
@@ -113,9 +115,9 @@ test("a cancelled paste presses nothing, whatever the app answers later", async 
   r.start();
   r.paste.cancel();
   await r.finish();
-  assert.deepEqual(plain(r.log), [["progress"], "cancel"]);
+  assert.deepEqual(plain(r.log), [["progress"], "cancel", "not sent"]);
   r.paste.cancel();
-  assert.equal(r.log.length, 2, "nothing left to cancel");
+  assert.equal(r.log.length, 3, "nothing left to cancel");
 });
 
 // The page as a whole, with the app's bridge.
@@ -127,6 +129,7 @@ const linux = {
   persistent: true,
   online: true,
   ready: true,
+  files: true,
 };
 const CTRL = 0xffe3;
 const V = 0x76;
@@ -185,14 +188,66 @@ test("Ctrl+V with files copied sends the files first and pastes after them", asy
       )
       .join(" ");
   await chord();
-  assert.deepEqual(plain(sends.map((s) => s.args)), [["linux", "f1"]]);
+  assert.deepEqual(plain(sends.map((s) => s.args)), [["linux", "f1", false]]);
   assert.equal(sent(), "+ctrl -v -ctrl", "the V itself waits for the files");
   sends[0].resolve({ ok: true });
   await v.settle();
   assert.equal(sent(), "+ctrl -v -ctrl +ctrl +v -v -ctrl");
-  // The same files once more are on the remote clipboard already.
+  // The same once more: the app knows whether the files have changed since.
   client.log.length = 0;
   await chord();
-  assert.equal(sent(), "+ctrl +v -v -ctrl");
-  assert.equal(sends.length, 1);
+  assert.deepEqual(plain(sends[1].args), ["linux", "f1", true]);
+  sends[1].resolve({ ok: true });
+  await v.settle();
+  assert.equal(sent(), "+ctrl -v -ctrl +ctrl +v -v -ctrl");
+  // Guacamole can press a Control it had missed in the event of the V: only the V waits.
+  client.log.length = 0;
+  const guacamole = v.keyboards.at(-1);
+  const down = {
+    type: "keydown",
+    code: "KeyV",
+    key: "v",
+    ctrlKey: true,
+    preventDefault() {},
+  };
+  surface.dispatchEvent(down);
+  guacamole.onkeydown(CTRL);
+  guacamole.onkeydown(V);
+  await v.settle();
+  assert.equal(sent(), "+ctrl");
+  // The V it repeats by itself while the files are on their way is dropped as well.
+  guacamole.onkeyup(V);
+  guacamole.onkeydown(V);
+  assert.equal(sent(), "+ctrl -v");
+  sends[2].resolve({ ok: false });
+  await v.settle();
+  guacamole.onkeydown(V);
+  assert.equal(sent(), "+ctrl -v +v");
+});
+
+test("a computer that takes no files pastes what it has itself", async () => {
+  const v = await viewer({
+    appMode: true,
+    targets: [{ ...linux, files: undefined }],
+    bridge: {
+      bridgeVersion: 8,
+      readClipboard: async () => ({
+        ok: true,
+        text: "",
+        concealed: false,
+        files: { id: "f1", count: 1 },
+      }),
+      sendFiles: async () => assert.fail("nothing to send"),
+    },
+  });
+  v.tiles()[0].click();
+  await v.settle();
+  const client = v.clients.at(-1);
+  client.onstatechange(3);
+  await v.settle();
+  const down = { type: "keydown", code: "KeyV", key: "v", ctrlKey: true };
+  const surface = v.keyboards.at(-1).element;
+  surface.dispatchEvent({ ...down, keysym: V, preventDefault() {} });
+  await v.settle();
+  assert.deepEqual(plain(client.log), [["key", 1, V]]);
 });

@@ -5,7 +5,7 @@ import type { LocalFiles } from "./clipboard-sync";
 export type SendResult = { ok: true } | { ok: false; error?: string };
 export interface FilePasteDeps {
   // Resolves when the files are the remote clipboard; no error when it was cancelled.
-  send(target: string, files: string): Promise<SendResult>;
+  send(target: string, files: string, again: boolean): Promise<SendResult>;
   cancel(): void;
   // `fraction` is how much has arrived; undefined takes the progress away.
   progress(text?: string, fraction?: number): void;
@@ -14,14 +14,15 @@ export interface FilePasteDeps {
 }
 export interface PasteInto {
   target: string;
-  // The remote clipboard holds the files now.
-  sent(files: LocalFiles): void;
+  // Whether the remote clipboard holds the files now.
+  done(sent: boolean): void;
   // Presses the paste keys of the remote computer.
   paste(): void;
 }
 
 interface Job {
   files: string;
+  into: PasteInto;
   // The person has pressed something else since.
   moved: boolean;
   shown: boolean;
@@ -44,10 +45,12 @@ export function createFilePaste(deps: FilePasteDeps) {
     files.count === 1 ? "파일 보내는 중" : `파일 ${files.count}개 보내는 중`;
 
   return {
-    async start(files: LocalFiles, into: PasteInto) {
+    // `again`: the remote clipboard still holds the files sent last, so that they go only if
+    // they have changed.
+    async start(files: LocalFiles, again: boolean, into: PasteInto) {
       // The paste keys once more, maybe elsewhere: that is where the files go.
       if (job?.files === files.id) return void (job.moved = false);
-      const mine: Job = { files: files.id, moved: false, shown: false };
+      const mine: Job = { files: files.id, into, moved: false, shown: false };
       job = mine;
       deps.setTimeout(() => {
         if (job !== mine) return;
@@ -56,7 +59,7 @@ export function createFilePaste(deps: FilePasteDeps) {
       }, SHOW_AFTER_MS);
       let result: SendResult;
       try {
-        result = await deps.send(into.target, files.id);
+        result = await deps.send(into.target, files.id, again);
       } catch {
         result = { ok: false, error: "파일을 보내지 못했습니다" };
       }
@@ -71,8 +74,8 @@ export function createFilePaste(deps: FilePasteDeps) {
       if (job !== mine) return;
       job = undefined;
       deps.progress();
+      into.done(result.ok);
       if (!result.ok) return void (result.error && deps.notify(result.error));
-      into.sent(files);
       if (mine.moved) deps.notify(PASTE_AGAIN);
       else into.paste();
     },
@@ -81,10 +84,12 @@ export function createFilePaste(deps: FilePasteDeps) {
     },
     // The session is over, or the person gave it up.
     cancel() {
-      if (!job) return;
+      const given = job;
+      if (!given) return;
       job = undefined;
       deps.progress();
       deps.cancel();
+      given.into.done(false);
     },
     // What the person does meanwhile: a key or a click may have moved the place to paste to.
     keydown(event: { code: string; repeat: boolean }) {

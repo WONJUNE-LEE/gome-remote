@@ -8,6 +8,7 @@ use objc2::runtime::{AnyClass, NSObject};
 use objc2::{msg_send, sel};
 use objc2_foundation::{NSArray, NSData, NSString, NSURL};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicI64, Ordering::SeqCst};
 
 // NSPasteboard lives in AppKit; linking it makes the class resolvable by name.
 #[link(name = "AppKit", kind = "framework")]
@@ -21,6 +22,8 @@ const ACCESS_ALWAYS_DENY: isize = 3;
 
 pub struct Pasteboard {
     board: Retained<NSObject>,
+    /// The change count of the last `write_files`.
+    pasted: AtomicI64,
     /// A test pasteboard is released globally when dropped.
     #[cfg(test)]
     unique: bool,
@@ -40,6 +43,7 @@ impl Pasteboard {
         let board: Retained<NSObject> = autoreleasepool(|_| unsafe { msg_send![class(), generalPasteboard] });
         Pasteboard {
             board,
+            pasted: AtomicI64::new(-1),
             #[cfg(test)]
             unique: false,
         }
@@ -49,7 +53,7 @@ impl Pasteboard {
     #[cfg(test)]
     pub fn unique() -> Pasteboard {
         let board: Retained<NSObject> = autoreleasepool(|_| unsafe { msg_send![class(), pasteboardWithUniqueName] });
-        Pasteboard { board, unique: true }
+        Pasteboard { board, pasted: AtomicI64::new(-1), unique: true }
     }
 
     /// Replaces the contents with a type that is not text.
@@ -140,10 +144,15 @@ impl Board for Pasteboard {
             }
             let urls = NSArray::from_retained_slice(&urls);
             unsafe {
-                let _: isize = msg_send![&*self.board, prepareForNewContentsWithOptions: CURRENT_HOST_ONLY];
+                let count: isize = msg_send![&*self.board, prepareForNewContentsWithOptions: CURRENT_HOST_ONLY];
+                self.pasted.store(count as i64, SeqCst);
                 msg_send![&*self.board, writeObjects: &*urls]
             }
         })
+    }
+
+    fn holds_pasted_files(&self) -> bool {
+        self.pasted.load(SeqCst) == self.change_count()
     }
 
     fn console_locked(&self) -> bool {
@@ -195,7 +204,9 @@ mod tests {
         let whole = |p: Retained<NSString>| p.precomposedStringWithCanonicalMapping().to_string().into();
         let paths: Vec<PathBuf> = paths.unwrap().iter().map(whole).collect();
         assert_eq!(paths, files);
-        assert!(!b.write_files(&[]));
+        assert!(b.holds_pasted_files() && !b.write_files(&[]));
+        b.declare_only_non_text();
+        assert!(!b.holds_pasted_files());
     }
 
     /// `IOConsoleLocked` as `ioreg` prints it on the I/O Registry root; absent means false.

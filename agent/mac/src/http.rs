@@ -26,6 +26,8 @@ const MAX_STRANGERS: usize = 4;
 const MAX_HEAD: usize = 8 * 1024;
 /// How long a request may take to arrive, and an answer to leave.
 const TRANSFER_LIMIT: Duration = Duration::from_secs(5);
+/// How long a frame of a file may take to arrive.
+const FRAME_LIMIT: Duration = Duration::from_secs(30);
 /// How long a caller that was answered may take to hang up.
 const HANG_UP_LIMIT: Duration = Duration::from_secs(1);
 /// The pause after a connection could not be accepted (no file descriptor left, for example).
@@ -330,7 +332,11 @@ fn answer(router: &Router, stream: &TcpStream, peer: IpAddr, limit: Duration) ->
         let mut request = httparse::Request::new(&mut headers);
         match request.parse(&bytes) {
             Ok(httparse::Status::Complete(length)) => {
-                return router.route(&head(&request, peer), &mut bytes[length..].chain(incoming));
+                let head = head(&request, peer);
+                if head.path.starts_with("/v1/files/") {
+                    incoming.1 = Instant::now() + FRAME_LIMIT;
+                }
+                return router.route(&head, &mut bytes[length..].chain(incoming));
             }
             Ok(httparse::Status::Partial) => {}
             Err(_) => return Reply::error(400, "bad request"),

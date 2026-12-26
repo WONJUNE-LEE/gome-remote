@@ -37,6 +37,19 @@ export interface PasteKeyEvent {
   altKey: boolean;
 }
 
+// The key that pastes, whatever is held with it.
+export const isPasteKey = (e: { code: string; key: string }): boolean =>
+  ["KeyV", "Insert"].includes(e.code) ||
+  ["v", "insert"].includes(e.key.toLowerCase());
+
+// The keys that copy on a computer that is not a Mac.
+const isCopyShortcut = (e: PasteKeyEvent): boolean =>
+  e.code === "PrintScreen" ||
+  (["KeyC", "KeyX", "Insert"].includes(e.code) &&
+    e.ctrlKey &&
+    !e.metaKey &&
+    !e.altKey);
+
 export function isPasteShortcut(
   e: PasteKeyEvent,
   target: "mac" | "mac-swapped" | "other",
@@ -83,9 +96,9 @@ export interface SyncDeps {
   setTimeout: typeof setTimeout;
   clearTimeout: typeof clearTimeout;
   latin1Only?: boolean;
-  // Files are pasted: the paste keys were held back, and are pressed again (filesSent) once
-  // the remote computer has the files.
-  sendFiles?(files: LocalFiles): void;
+  // Files are pasted into a computer that takes them: the paste key was held back, and
+  // filesDone says how it went. `again`: the remote clipboard still holds what was sent last.
+  sendFiles?(files: LocalFiles, again: boolean): void;
 }
 export interface ClipboardSync {
   // `read: false` marks the view focused (and turns the watch on) without reading the
@@ -96,13 +109,16 @@ export interface ClipboardSync {
   remoteSkipped(reason: SkipReason): void;
   pasteShortcut(event: PasteKeyEvent): void;
   pasteFromMenu(press: () => void): void;
-  gate(run: () => void): void;
+  // `paste`: this is the paste key itself, which files take the place of.
+  gate(run: () => void, paste?: boolean): void;
   flush(): void;
   // The remote clipboard now holds exactly this text (the page put it there): it becomes the
   // baseline, so the remote announcing it back is not written to the local clipboard.
   markSynced(text: string): void;
-  // The remote clipboard now holds these files: pasting them again is a plain paste.
-  filesSent(files: LocalFiles): void;
+  // The remote computer's clipboard changed to something that does not come here (an image,
+  // files): that is newer than the files on the local one.
+  remoteCopied(): void;
+  filesDone(sent: boolean): void;
   end(): void;
 }
 
@@ -124,8 +140,12 @@ export function createClipboardSync(deps: SyncDeps): ClipboardSync {
   let locked = false;
   // The normalised text last sent to or received from the remote computer.
   let lastSynced: string | undefined;
-  // The files the remote clipboard holds, when it was files that were pasted last.
-  let lastFiles: string | undefined;
+  // The remote clipboard holds the files that were sent last.
+  let filesThere = false;
+  // Files are on their way, in the place of the paste key.
+  let filesComing = false;
+  // The local files that were there before something was copied on the remote computer.
+  let older: string | undefined;
   // The refusal a focus trigger already told the user about, so one text is not repeated.
   let refused: string | undefined;
   let epoch = 0;
@@ -140,7 +160,7 @@ export function createClipboardSync(deps: SyncDeps): ClipboardSync {
   let barrier = false;
   let barrierTimer: Timer | undefined;
   let pasteRetry: Timer | undefined;
-  let held: Array<() => void> = [];
+  let held: Array<{ run: () => void; paste: boolean }> = [];
   const retryTimers = new Set<Timer>();
 
   const refuse = (key: NoticeKey, text: string, paste: boolean) => {
@@ -183,10 +203,10 @@ export function createClipboardSync(deps: SyncDeps): ClipboardSync {
     if (result.files) {
       // Nothing is sent before it is pasted; a lock screen takes none.
       if (!paste || locked || !deps.sendFiles) return;
-      if (result.files.id === lastFiles) return;
-      // The first thing held behind the barrier is the paste itself.
-      held.shift();
-      deps.sendFiles(result.files);
+      if (result.files.id === older && !read.menu) return;
+      held = held.filter((item) => !item.paste);
+      filesComing = true;
+      deps.sendFiles(result.files, filesThere);
       return;
     }
     if (!paste && read.epoch !== epoch) return;
@@ -200,7 +220,7 @@ export function createClipboardSync(deps: SyncDeps): ClipboardSync {
     const sent = remote.sendClipboard(text, result.concealed);
     if (sent === "sent") {
       lastSynced = text;
-      lastFiles = undefined;
+      filesThere = false;
     } else if (sent === "too-large") refuse("too-large", text, paste);
   };
 
@@ -249,7 +269,7 @@ export function createClipboardSync(deps: SyncDeps): ClipboardSync {
     // as a key-up, nor skip the next read.
     for (const item of run) {
       try {
-        item();
+        item.run();
       } catch {
         // dropped: nothing about the item may be logged
       }
@@ -273,9 +293,21 @@ export function createClipboardSync(deps: SyncDeps): ClipboardSync {
     pump();
   }
 
-  const gate = (run: () => void) => {
-    if (barrier) held.push(run);
-    else run();
+  const gate = (run: () => void, paste = false) => {
+    if (barrier) held.push({ run, paste });
+    // A held V repeats by itself: it is still the paste the files are coming for.
+    else if (!(paste && filesComing)) run();
+  };
+
+  const remoteCopied = () => {
+    if (!deps.sendFiles) return;
+    filesThere = false;
+    void local.read().then(
+      (result) => {
+        if (result.ok) older = result.files?.id;
+      },
+      () => {},
+    );
   };
 
   const clearRetries = () => {
@@ -317,7 +349,7 @@ export function createClipboardSync(deps: SyncDeps): ClipboardSync {
       epoch++;
       const before = lastSynced;
       lastSynced = normalised;
-      lastFiles = undefined;
+      filesThere = false;
       const failed = () => {
         if (lastSynced === normalised) lastSynced = before;
       };
@@ -336,16 +368,19 @@ export function createClipboardSync(deps: SyncDeps): ClipboardSync {
       }, failed);
     },
     remoteSkipped(reason) {
+      if (reason === "too-large" || reason === "read-denied") remoteCopied();
       deps.notify(reason);
     },
     pasteShortcut(event) {
       if (isPasteShortcut(event, deps.target)) openBarrier();
+      // A Mac says itself when something was copied there.
+      else if (deps.target === "other" && isCopyShortcut(event)) remoteCopied();
     },
     pasteFromMenu(press) {
       // An explicit user action: always opens the barrier and reads, whatever the focus
       // flag says (a native menu click may blur the window first).
       openBarrier(true);
-      gate(press);
+      gate(press, true);
     },
     gate,
     flush() {
@@ -353,11 +388,14 @@ export function createClipboardSync(deps: SyncDeps): ClipboardSync {
     },
     markSynced(text) {
       lastSynced = normaliseNewlines(text);
-      lastFiles = undefined;
+      filesThere = false;
     },
-    filesSent(files) {
-      lastFiles = files.id;
-      lastSynced = undefined;
+    remoteCopied,
+    filesDone(sent) {
+      filesComing = false;
+      if (!sent) return;
+      filesThere = true;
+      lastSynced = older = undefined;
     },
     end() {
       closeBarrier();
@@ -367,7 +405,8 @@ export function createClipboardSync(deps: SyncDeps): ClipboardSync {
       focused = false;
       locked = false;
       lastSynced = undefined;
-      lastFiles = undefined;
+      filesThere = filesComing = false;
+      older = undefined;
       refused = undefined;
     },
   };

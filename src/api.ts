@@ -149,8 +149,8 @@ export const api = {
         window.desktop!.mediaRelay(address, port)
     : undefined,
   // Pasting files: only the app (version 8) can read the ones copied on this computer.
-  sendFiles: (target: string, files: string) =>
-    window.desktop!.sendFiles!(target, files),
+  sendFiles: (target: string, files: string, again: boolean) =>
+    window.desktop!.sendFiles!(target, files, again),
   cancelFiles: () => void window.desktop!.cancelFiles!().catch(() => {}),
   onFileProgress: (
     callback: (progress: { sent: number; total: number }) => void,

@@ -200,6 +200,7 @@ export function createGateway(
     platform: t.platform,
     protocol: t.protocol,
     ...(t.profile ? { profile: t.profile } : {}),
+    ...(t.protocol === "agent" || t.filesCommand ? { files: true } : {}),
     hostname: t.hostname,
   });
 

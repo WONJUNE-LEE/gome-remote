@@ -4,6 +4,8 @@
 //! bytes go, then up to 2 MiB of the file.
 
 use std::{
+    collections::HashSet,
+    ffi::OsStr,
     fs,
     hash::{DefaultHasher, Hash, Hasher},
     path::{Path, PathBuf},
@@ -24,19 +26,21 @@ const CHUNK: u64 = 2 << 20;
 /// More than this is refused: it would fill the remote computer's disk before anyone notices.
 const MAX_TOTAL: u64 = 10 << 30;
 const PROGRESS_EVERY: Duration = Duration::from_millis(100);
-const FRAME_TIMEOUT: Duration = Duration::from_secs(30);
+const FRAME_TIMEOUT: Duration = Duration::from_secs(60);
 const NOT_SENT: &str = "파일을 보내지 못했습니다. 연결을 확인해주세요.";
 
 #[derive(Default)]
 pub struct Files {
     /// The files the page was last told of, under the name it knows them by.
     offer: Mutex<Option<(String, Vec<PathBuf>)>>,
+    /// The target the last paste went to, and what it was.
+    sent: Mutex<Option<(String, u64)>>,
     /// Raised by every paste and every cancellation; an older paste stops.
     run: AtomicU64,
 }
 
 /// A file or folder to send, and the names that lead to it on the other side.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Hash)]
 struct Entry {
     from: PathBuf,
     path: Vec<String>,
@@ -51,17 +55,10 @@ enum Stop {
 }
 
 impl Files {
-    /// What the page may know of the files on the clipboard. The same files keep their id
-    /// until one of them changes.
-    pub fn offer(&self, paths: Vec<PathBuf>) -> Value {
-        let mut hash = DefaultHasher::new();
-        for path in &paths {
-            path.hash(&mut hash);
-            if let Ok(meta) = fs::metadata(path) {
-                (meta.len(), mtime(&meta)).hash(&mut hash);
-            }
-        }
-        let id = format!("{:016x}", hash.finish());
+    /// What the page may know of the files on the clipboard. Copying them again gives them a
+    /// new id, by the clipboard's `serial`.
+    pub fn offer(&self, serial: u64, paths: Vec<PathBuf>) -> Value {
+        let id = format!("{:016x}", fingerprint(&(serial, &paths)));
         let view = json!({ "id": id, "count": paths.len() });
         *self.offer.lock().unwrap() = Some((id, paths));
         view
@@ -70,6 +67,12 @@ impl Files {
     pub fn cancel(&self) {
         self.run.fetch_add(1, SeqCst);
     }
+}
+
+fn fingerprint(value: &impl Hash) -> u64 {
+    let mut hash = DefaultHasher::new();
+    value.hash(&mut hash);
+    hash.finish()
 }
 
 fn mtime(meta: &fs::Metadata) -> Option<u64> {
@@ -104,15 +107,31 @@ fn walk(from: &Path, path: Vec<String>, entries: &mut Vec<Entry>) -> std::io::Re
 
 fn list(paths: &[PathBuf]) -> Result<Vec<Entry>, String> {
     let mut entries = Vec::new();
+    let mut names = HashSet::new();
     for path in paths {
         let name = path.file_name().ok_or("드라이브는 붙여넣을 수 없습니다.")?;
         let name = name.to_string_lossy().into_owned();
-        walk(path, vec![name.clone()], &mut entries).map_err(|_| unreadable(&name))?;
+        walk(path, vec![free_name(path, &name, &mut names)], &mut entries)
+            .map_err(|_| unreadable(&name))?;
     }
     if entries.iter().filter_map(|e| e.size).sum::<u64>() > MAX_TOTAL {
         return Err("한 번에 10GB까지만 붙여넣을 수 있습니다.".into());
     }
     Ok(entries)
+}
+
+/// Search results can hold two files of one name; the second becomes "name (2).txt". A Mac
+/// does not tell capitals apart.
+fn free_name(path: &Path, name: &str, taken: &mut HashSet<String>) -> String {
+    let part = |part: Option<&OsStr>| part.unwrap_or_default().to_string_lossy().into_owned();
+    let (stem, dot, extension) = match path.extension() {
+        Some(extension) if path.is_file() => (part(path.file_stem()), ".", part(Some(extension))),
+        _ => (name.to_string(), "", String::new()),
+    };
+    std::iter::once(name.to_string())
+        .chain((2..).map(|n| format!("{stem} ({n}){dot}{extension}")))
+        .find(|name| taken.insert(name.to_lowercase()))
+        .expect("there is always a next number")
 }
 
 fn unreadable(name: &str) -> String {
@@ -128,12 +147,13 @@ fn frame(head: Value, data: &[u8]) -> Vec<u8> {
 
 /// Sends the files the page knows as `id` to a target of the gateway. Resolves when they are
 /// the remote clipboard: `{ok: true}`, or `{ok: false, error?}` (no error when cancelled).
-pub async fn send(app: &AppHandle, target: &str, id: &str) -> Value {
+/// `again`: that clipboard still holds what was sent last, which need not go twice.
+pub async fn send(app: &AppHandle, target: &str, id: &str, again: bool) -> Value {
     let shared = app.state::<Shared>();
     let run = shared.files.run.fetch_add(1, SeqCst) + 1;
     let offer = shared.files.offer.lock().unwrap().clone();
     let result = match offer {
-        Some((offered, paths)) if offered == id => transfer(app, target, run, paths).await,
+        Some((offered, paths)) if offered == id => transfer(app, target, run, paths, again).await,
         _ => Err(Stop::Failed(
             "복사한 파일이 바뀌었습니다. 다시 붙여넣으세요.".into(),
         )),
@@ -150,6 +170,7 @@ async fn transfer(
     target: &str,
     run: u64,
     paths: Vec<PathBuf>,
+    again: bool,
 ) -> Result<(), Stop> {
     let entries = tokio::task::spawn_blocking(move || list(&paths))
         .await
@@ -158,9 +179,16 @@ async fn transfer(
     if entries.is_empty() {
         return Err(Stop::Failed("붙여넣을 수 있는 파일이 없습니다.".into()));
     }
+    let files = &app.state::<Shared>().files;
+    let this = Some((target.to_string(), fingerprint(&entries)));
+    if again && *files.sent.lock().unwrap() == this {
+        return Ok(());
+    }
     let upload = Upload::new(app, target, run).ok_or_else(|| Stop::Failed(NOT_SENT.into()))?;
     let result = upload.all(&entries).await;
-    if result.is_err() {
+    if result.is_ok() {
+        *files.sent.lock().unwrap() = this;
+    } else {
         let _ = upload.ask(reqwest::Method::DELETE, Vec::new()).await;
     }
     result
@@ -225,6 +253,14 @@ impl<'a> Upload<'a> {
                 if (data.len() as u64) < CHUNK {
                     break;
                 }
+            }
+            // Written to meanwhile (a download, for one): what was read is a mix of the two.
+            let now = file.metadata().await.map_err(unreadable)?;
+            if entry.size != Some(offset) || entry.mtime != mtime(&now) {
+                let name = entry.path.last().map_or("", String::as_str);
+                return Err(Stop::Failed(format!(
+                    "{name} 파일이 보내는 동안 바뀌었습니다. 다시 붙여넣으세요."
+                )));
             }
         }
         self.step(reqwest::Method::POST, Vec::new()).await
@@ -308,15 +344,37 @@ mod tests {
     }
 
     #[test]
-    fn the_same_files_keep_their_id_until_they_change() {
-        let dir = Temp::new("offer");
+    fn files_keep_their_id_until_they_are_copied_again() {
         let files = Files::default();
-        let paths = || vec![dir.0.join("b.txt")];
-        let first = files.offer(paths());
+        let paths = || vec![PathBuf::from("b.txt")];
+        let first = files.offer(1, paths());
         assert_eq!(first["count"], 1);
-        assert_eq!(files.offer(paths()), first);
-        fs::write(dir.0.join("b.txt"), b"changed").unwrap();
-        assert_ne!(files.offer(paths())["id"], first["id"]);
+        assert_eq!(files.offer(1, paths()), first);
+        assert_ne!(files.offer(2, paths())["id"], first["id"]);
+    }
+
+    #[test]
+    fn a_change_deep_in_a_folder_is_another_paste() {
+        let dir = Temp::new("deep");
+        let print = || fingerprint(&list(&[dir.0.join("폴더")]).unwrap());
+        let first = print();
+        assert_eq!(print(), first);
+        fs::write(dir.0.join("폴더/안/a.txt"), b"changed").unwrap();
+        assert_ne!(print(), first);
+    }
+
+    #[test]
+    fn files_of_one_name_get_a_number() {
+        let dir = Temp::new("names");
+        fs::write(dir.0.join("폴더/B.txt"), b"other").unwrap();
+        let paths = [
+            dir.0.join("b.txt"),
+            dir.0.join("폴더/B.txt"),
+            dir.0.join("b.txt"),
+        ];
+        let entries = list(&paths).unwrap();
+        let names: Vec<_> = entries.iter().map(|e| e.path.join("/")).collect();
+        assert_eq!(names, ["b.txt", "B (2).txt", "b (3).txt"]);
     }
 
     #[test]
