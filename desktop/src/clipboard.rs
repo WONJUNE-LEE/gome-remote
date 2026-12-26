@@ -41,7 +41,7 @@ impl Clipboard {
         }
     }
 
-    /// `conceal` keeps the text out of Windows' clipboard history and managers.
+    /// `conceal` keeps the text out of the system's clipboard history and of clipboard managers.
     pub fn write(&self, focused: bool, text: &str, conceal: bool) -> Value {
         if !focused {
             return refused("unfocused");
@@ -57,17 +57,21 @@ impl Clipboard {
         } else {
             text.to_string()
         };
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         if conceal {
-            use arboard::SetExtWindows;
-            let written =
-                self.with(|clipboard| clipboard.set().exclude_from_monitoring().text(out.as_str()));
+            let written = self.with(|clipboard| {
+                #[cfg(windows)]
+                let set = arboard::SetExtWindows::exclude_from_monitoring(clipboard.set());
+                #[cfg(target_os = "macos")]
+                let set = arboard::SetExtApple::exclude_from_history(clipboard.set());
+                set.text(out.as_str())
+            });
             if written.is_ok() {
                 return json!({ "ok": true, "concealed": true });
             }
             eprintln!("[clipboard] concealed mark dropped");
         }
-        #[cfg(not(windows))]
+        #[cfg(not(any(windows, target_os = "macos")))]
         let _ = conceal;
         match self.with(|clipboard| clipboard.set_text(out)) {
             Ok(()) => json!({ "ok": true, "concealed": false }),
@@ -103,7 +107,17 @@ fn concealed() -> bool {
             .is_some_and(|data| data.get(..4) == Some(&[0; 4]))
 }
 
-#[cfg(not(windows))]
+/// What password managers on a Mac put beside the text (nspasteboard.org).
+#[cfg(target_os = "macos")]
+fn concealed() -> bool {
+    use objc2_app_kit::NSPasteboard;
+    use objc2_foundation::ns_string;
+    NSPasteboard::generalPasteboard()
+        .types()
+        .is_some_and(|types| types.containsObject(ns_string!("org.nspasteboard.ConcealedType")))
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn concealed() -> bool {
     false
 }

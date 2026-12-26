@@ -20,7 +20,7 @@ use tauri::{
 };
 use url::Url;
 
-use crate::{address, bridge, clipboard::Clipboard, menu, smoke, tailnet, updater};
+use crate::{address, bridge, clipboard::Clipboard, menu, size, smoke, tailnet, updater};
 
 const WINDOW: &str = "main";
 
@@ -40,6 +40,8 @@ pub struct Shared {
     pub clipboard: Clipboard,
     /// (full screen, maximised) as the page last heard it.
     window_state: Mutex<(bool, bool)>,
+    /// What the next start opens the window at.
+    size: Mutex<size::Size>,
     #[cfg(windows)]
     capture: Mutex<Option<crate::hook::Hook>>,
 }
@@ -77,6 +79,8 @@ pub fn run(smoke: bool) {
         .expect("Gome Remote did not start")
         .run(|app, event| {
             if let RunEvent::Exit = event {
+                let shared = app.state::<Shared>();
+                shared.size.lock().unwrap().save(&shared.dir);
                 updater::install_on_quit(app);
             }
         });
@@ -97,6 +101,7 @@ fn setup(app: &AppHandle, smoke: bool) -> Result<(), Box<dyn std::error::Error>>
     if !gateway.is_empty() {
         allow(app, &gateway)?;
     }
+    let size = size::Size::load(&dir);
     app.manage(Shared {
         dir: dir.clone(),
         gateway: Mutex::new(gateway),
@@ -109,14 +114,19 @@ fn setup(app: &AppHandle, smoke: bool) -> Result<(), Box<dyn std::error::Error>>
         updater: updater::Updater::default(),
         clipboard: Clipboard::default(),
         window_state: Mutex::default(),
+        size: Mutex::new(size),
         #[cfg(windows)]
         capture: Mutex::default(),
     });
+    let gateway = app.state::<Shared>().gateway();
+    // The node takes a second or two, the window's WebView up to one: side by side.
+    if on_tailnet(&gateway) {
+        app.state::<Shared>().tailnet.open(&gateway);
+    }
     // A development gateway is loopback, which WebKitGTK would send to the proxy too: a
     // window that starts with one has none.
-    let gateway = app.state::<Shared>().gateway();
     let proxy = (gateway.is_empty() || on_tailnet(&gateway)).then_some(proxy);
-    window(app, proxy, smoke.then(|| dir.join("webview")))?;
+    window(app, proxy, size, smoke.then(|| dir.join("webview")))?;
     if smoke {
         smoke::run(app.clone());
     } else {
@@ -127,12 +137,20 @@ fn setup(app: &AppHandle, smoke: bool) -> Result<(), Box<dyn std::error::Error>>
     Ok(())
 }
 
-fn window(app: &AppHandle, proxy: Option<Url>, data: Option<PathBuf>) -> tauri::Result<()> {
+fn window(
+    app: &AppHandle,
+    proxy: Option<Url>,
+    size: size::Size,
+    data: Option<PathBuf>,
+) -> tauri::Result<()> {
     let handle = app.clone();
     let mut builder = WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::App("setup.html".into()))
         .title("Gome Remote")
-        .inner_size(1420.0, 940.0)
-        .min_inner_size(900.0, 620.0)
+        .inner_size(size.width, size.height)
+        .min_inner_size(size::SMALLEST.0, size::SMALLEST.1)
+        .maximized(size.maximized)
+        // Never larger than the screen: its upper end is the window's only title bar.
+        .prevent_overflow()
         .center()
         .visible(data.is_none())
         .initialization_script(bridge::script())
@@ -207,7 +225,12 @@ fn background(theme: Theme) -> Color {
 fn window_event(window: &Window, event: &WindowEvent) {
     let app = window.app_handle();
     match event {
-        WindowEvent::Resized(_) => publish_window(app),
+        WindowEvent::Resized(_) => {
+            publish_window(app);
+            if let Some(shared) = app.try_state::<Shared>() {
+                shared.size.lock().unwrap().follow(window);
+            }
+        }
         WindowEvent::ThemeChanged(theme) => {
             if let Some(window) = app.get_webview_window(WINDOW) {
                 let _ = window.set_background_color(Some(background(*theme)));
@@ -324,6 +347,8 @@ pub fn set_gateway(app: &AppHandle, gateway: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// `reason`: "unreachable", or "change" for the person who asked for the address. Without one the
+/// page shows what the node waits for.
 pub fn show_setup(app: &AppHandle, reason: Option<&str>) {
     let shared = app.state::<Shared>();
     shared.attempt.fetch_add(1, Ordering::SeqCst);
@@ -342,10 +367,12 @@ pub fn show_setup(app: &AppHandle, reason: Option<&str>) {
     }
 }
 
-/// Opens the gateway, or the address page until the node is running (it shows what the node
-/// waits for, and `node_changed` comes back here) and when the gateway does not answer.
+/// Opens the gateway from the address page, which shows that it is on its way, or what the
+/// node waits for: `node_changed` comes back here once it runs. A gateway that does not answer
+/// leads to the address page again.
 pub fn open_gateway(app: &AppHandle) {
     let shared = app.state::<Shared>();
+    let attempt = shared.attempt.fetch_add(1, Ordering::SeqCst) + 1;
     let gateway = shared.gateway();
     if gateway.is_empty() {
         return;
@@ -353,10 +380,9 @@ pub fn open_gateway(app: &AppHandle) {
     if on_tailnet(&gateway) {
         shared.tailnet.open(&gateway);
         if !shared.tailnet.running() {
-            return show_setup(app, None);
+            return;
         }
     }
-    let attempt = shared.attempt.fetch_add(1, Ordering::SeqCst) + 1;
     let proxy = on_tailnet(&gateway).then(|| shared.proxy.clone());
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -367,8 +393,9 @@ pub fn open_gateway(app: &AppHandle) {
         }
         match Url::parse(&gateway) {
             Ok(url) if reachable => {
-                shared.on_setup.store(false, Ordering::SeqCst);
+                // Before there is a window: `setup` comes back here when it has made it.
                 if let Some(window) = app.get_webview_window(WINDOW) {
+                    shared.on_setup.store(false, Ordering::SeqCst);
                     let _ = window.navigate(url);
                 }
             }

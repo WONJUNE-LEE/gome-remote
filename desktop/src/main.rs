@@ -12,6 +12,7 @@ mod hook;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod keys;
 mod menu;
+mod size;
 mod smoke;
 mod tailnet;
 mod updater;

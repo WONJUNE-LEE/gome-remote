@@ -93,7 +93,7 @@ pub async fn desktop_call(
             }
         }
         "openSetup" => {
-            app::show_setup(app, None);
+            app::show_setup(app, Some("change"));
             Value::Null
         }
         "fullscreen" => {

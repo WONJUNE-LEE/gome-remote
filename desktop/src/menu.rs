@@ -189,7 +189,7 @@ pub fn set(app: &AppHandle) -> tauri::Result<()> {
 pub fn clicked(app: &AppHandle, id: &str) {
     match id {
         "fullscreen" => app::toggle_fullscreen(app),
-        "change-server" => app::show_setup(app, None),
+        "change-server" => app::show_setup(app, Some("change")),
         "check-update" => {
             tauri::async_runtime::spawn(updater::check_now(app.clone()));
         }

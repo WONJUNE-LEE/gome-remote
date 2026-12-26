@@ -1,6 +1,6 @@
 {
   "name": "gome-remote",
-  "version": "0.6.2",
+  "version": "0.6.3",
   "private": true,
   "description": "A Tailscale-only remote desktop for your machines",
   "type": "module",

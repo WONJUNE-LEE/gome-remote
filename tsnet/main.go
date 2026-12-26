@@ -58,7 +58,9 @@ type stateLine struct {
 }
 
 const (
-	pollEvery = 500 * time.Millisecond
+	// The app opens the gateway as soon as the node runs; after that a change can wait.
+	pollStarting = 100 * time.Millisecond
+	pollRunning  = time.Second
 	// tsnet asks for a login URL itself when it starts. A node whose key expires later (or
 	// that was removed from the tailnet) stays in NeedsLogin without one until asked.
 	loginKickAfter = 15 * time.Second
@@ -197,8 +199,13 @@ func switchAccount(client *local.Client, hostname string) error {
 func watchState(client *local.Client, proxyPort int) {
 	var last stateLine
 	lastOK := time.Now() // when the node last was not waiting for a login URL
-	for ; ; time.Sleep(pollEvery) {
+	pause := pollStarting
+	for ; ; time.Sleep(pause) {
 		now := readState(client)
+		pause = pollStarting
+		if now.State == ipn.Running.String() {
+			pause = pollRunning
+		}
 		now.ProxyPort = proxyPort
 		if now != last {
 			last = now
