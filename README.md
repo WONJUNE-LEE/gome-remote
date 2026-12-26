@@ -339,11 +339,12 @@ restart the gateway:
 
 ```json
 "filesCommand": ["/home/user/.local/bin/gome-remote-files"]
-"filesCommand": ["ssh", "-oBatchMode=yes", "-oConnectTimeout=10", "my-box", ".local/bin/gome-remote-files"]
+"filesCommand": ["ssh", "-F", "/home/user/.ssh/config", "-oBatchMode=yes", "-oConnectTimeout=10", "my-box", ".local/bin/gome-remote-files"]
 ```
 
-The second form needs a key that lets the gateway's user in without a question. A target
-without `filesCommand` says that it takes no files. The Mac agent takes them by itself from
+The second form needs a key that lets the gateway's user in without a question. `-F` leaves out
+the system's ssh settings, which ssh refuses inside the service (`PrivateTmp=true` makes their owner
+look wrong). A target without `filesCommand` says that it takes no files. The Mac agent takes them by itself from
 version 0.2.6.
 
 ### Notes
