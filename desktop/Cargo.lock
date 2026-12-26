@@ -1395,6 +1395,8 @@ dependencies = [
  "arboard",
  "clipboard-win",
  "gethostname",
+ "objc2-app-kit",
+ "objc2-foundation",
  "open",
  "reqwest",
  "rfd",

@@ -571,6 +571,9 @@ gateway already updated:
   gateway opens. The same from the address page after a login to another tailnet.
 - Sleep and wake, and a change of network: the page recovers.
 - Quit the app: no `gome-remote-tsnet` process is left.
+- 0.6.3: a password copied in a Mac password manager keeps its concealed mark on the remote
+  computer; the window comes back at its last size, and on a small Windows screen (1920x1080 at
+  125 %) its bar is on the screen.
 - Windows: no console window appears, and a loopback ICE connection to the Mac (agent) works
   (so far measured on Linux only). Record whether a firewall prompt appears.
 - Mac: the Local Network prompt appears with its text, and the signed app passes

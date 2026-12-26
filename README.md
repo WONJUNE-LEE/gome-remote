@@ -374,8 +374,9 @@ wrong account? **다른 Tailscale 계정으로 로그인** on the address page s
 and asks again. If your tailnet
 approves devices by hand, approve `gome-remote-<computer>` in the Tailscale admin console.
 On a Mac, allow the **Local Network** prompt: it lets the node connect directly to machines
-on the same network instead of through a relay. Starting the app a second time brings the
-open window to the front. Change the
+on the same network instead of through a relay. At later starts the app says **연결 중** for a
+moment and opens the list. The window opens at the size it was closed with, never larger than
+the screen. Starting the app a second time brings the open window to the front. Change the
 address later from **서버 주소 바꾸기** in the settings menu (on the Mac also in the 원격 menu). If the gateway cannot be
 reached the app shows the address page again.
 
@@ -442,7 +443,8 @@ own, so that device must run Tailscale.
   with the browser's own clipboard permission; a refused permission is silent.
 - Mac (agent) clipboard writes are current-host-only (Universal Clipboard does not carry
   them to other Apple devices). Text the Mac marks as concealed (password managers) is passed on
-  with the matching mark where the system allows it. If Windows Clipboard History still keeps
+  with the matching mark where the system allows it, and so is text copied from a password manager
+  on the device with the app (Windows and Mac). If Windows Clipboard History still keeps
   Mac-copied text, that is a residual risk: writing the mark on Windows is not yet tested there.
   No clipboard text is logged anywhere; only the reason and the byte length.
 - Lock screen (Mac agent): when the Mac is really locked (the console lock, not just a sleeping

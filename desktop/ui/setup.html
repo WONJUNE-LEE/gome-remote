@@ -156,6 +156,26 @@
       #login {
         margin-top: 18px;
       }
+      #spinner {
+        width: 26px;
+        height: 26px;
+        margin-bottom: 18px;
+        border: 3px solid var(--line);
+        border-top-color: var(--accent);
+        border-radius: 50%;
+        animation: spin 0.9s linear infinite;
+      }
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        #spinner {
+          animation-duration: 3s;
+        }
+      }
+      #change,
       #logout {
         margin-top: 28px;
         margin-left: -14px;
@@ -245,8 +265,9 @@
         </button>
       </span>
     </header>
-    <main>
-      <h1 id="title">어느 서버에 연결할까요?</h1>
+    <main id="main" hidden>
+      <div id="spinner" hidden></div>
+      <h1 id="title"></h1>
       <p id="current" hidden></p>
       <button id="retry" class="primary" type="button" hidden>다시 시도</button>
       <button id="login" class="primary" type="button" hidden>
@@ -266,6 +287,7 @@
         <p id="error" role="alert"></p>
         <button id="save" class="primary" type="submit">열기</button>
       </form>
+      <button id="change" type="button" hidden>서버 주소 바꾸기</button>
       <button id="logout" type="button" hidden>
         다른 Tailscale 계정으로 로그인
       </button>
@@ -283,81 +305,100 @@
         app.windowControl(event.detail === 2 ? "toggle-maximize" : "drag");
       };
       const readable = (error) => String((error && error.message) || error);
-      const unreachable =
-        new URLSearchParams(location.search).get("reason") === "unreachable";
+      // Why the app came back here: "unreachable", "change" (the person asked for the
+      // address), or null while it opens the gateway or waits for the Tailscale node.
+      const reason = new URLSearchParams(location.search).get("reason");
+      let saved = "";
+      let editing = reason === "change";
       const show = (title, text) => {
         $("title").textContent = title;
         $("current").textContent = text;
-        $("current").hidden = false;
+        $("current").hidden = !text;
+        $("main").hidden = false;
       };
-      let saved = "";
-      // The way out of a wrong account: the gateway refuses it or is in another tailnet.
-      const showLogout = (node) => {
+      // Something is asked of the person: the address form stands below it.
+      const ask = (title, text, node) => {
+        show(title, text);
+        $("spinner").hidden = $("change").hidden = true;
+        $("form").hidden = false;
+        $("save").disabled = false;
+        $("retry").hidden = true;
+        $("login").hidden = node?.state !== "NeedsLogin";
+        $("login").disabled = !node?.canLogin;
+        $("save").className = $("login").hidden ? "primary" : "";
+        // The way out of a wrong account: the gateway refuses it or is in another tailnet.
         $("logout").hidden = !["Running", "NeedsMachineAuth"].includes(
           node?.state,
         );
       };
-      // The app's Tailscale node is not ready. The app opens the gateway as soon
-      // as it is, so a later "Running" means that the gateway is opening now.
+      // Nothing is: the app opens the gateway by itself.
+      const connecting = () => {
+        show("연결 중", saved);
+        $("spinner").hidden = $("change").hidden = false;
+        for (const id of ["form", "retry", "login", "logout"])
+          $(id).hidden = true;
+      };
+      const askAddress = (node) => ask("어느 서버에 연결할까요?", "", node);
+      // What the app's Tailscale node waits for. There is none for a development gateway.
       const showNode = (node) => {
-        showLogout(node);
-        $("retry").hidden = true;
-        $("login").hidden = node.state !== "NeedsLogin";
-        $("login").disabled = !node.canLogin;
-        $("save").className = $("login").hidden ? "primary" : "";
-        if (node.state === "NeedsLogin")
-          show(
+        if (node?.state === "NeedsLogin")
+          ask(
             "Tailscale 로그인이 필요합니다",
             "이 PC에서 처음 한 번, 그 뒤에는 로그인이 만료되었을 때만 하면 됩니다.",
+            node,
           );
-        else if (node.state === "NeedsMachineAuth")
-          show(
+        else if (node?.state === "NeedsMachineAuth")
+          ask(
             "Tailscale 승인이 필요합니다",
             "Tailscale 관리자가 이 기기를 승인하면 바로 연결됩니다.",
+            node,
           );
-        else if (node.state === "Error")
-          show("Tailscale을 시작할 수 없습니다", node.error);
-        else show("연결 중", saved);
+        else if (node?.state === "Error")
+          ask("Tailscale을 시작할 수 없습니다", node.error, node);
+        else if (!editing) connecting();
+      };
+      const failed = (error) => {
+        $("error").textContent = readable(error);
+        $("form").hidden = $("main").hidden = false;
+        $("save").disabled = false;
       };
       Promise.all([setup.current(), setup.node()])
         .then(([address, node]) => {
           saved = address;
           $("address").value = address;
-          showLogout(node);
-          if (node && node.state !== "Running") showNode(node);
-          else if (unreachable && address) {
-            show("서버에 연결할 수 없습니다", address);
+          if (!address || reason === "change") askAddress(node);
+          else if (
+            reason === "unreachable" &&
+            (!node || node.state === "Running")
+          ) {
+            ask("서버에 연결할 수 없습니다", address, node);
             $("retry").hidden = false;
-          }
+          } else showNode(node);
           setup.onNode(showNode);
         })
-        .catch((error) => {
-          $("error").textContent = readable(error);
-        });
-      $("login").onclick = () => {
-        setup.login().catch((error) => {
-          $("error").textContent = readable(error);
-        });
+        .catch(failed);
+      // The app has been told to open the gateway; the node may be waiting for something.
+      const opening = async () => {
+        editing = false;
+        showNode(await setup.node());
       };
-      $("logout").onclick = () => {
-        setup.logout().catch((error) => {
-          $("error").textContent = readable(error);
-        });
+      $("login").onclick = () => setup.login().catch(failed);
+      $("logout").onclick = () => setup.logout().catch(failed);
+      $("change").onclick = async () => {
+        editing = true;
+        askAddress(await setup.node().catch(() => null));
+        $("address").focus();
       };
-      $("retry").onclick = () => {
-        setup.retry().catch((error) => {
-          $("error").textContent = readable(error);
-        });
-      };
+      $("retry").onclick = () => setup.retry().then(opening).catch(failed);
       $("form").onsubmit = async (event) => {
         event.preventDefault();
         $("error").textContent = "";
         $("save").disabled = true;
         try {
-          await setup.save($("address").value);
+          saved = (await setup.save($("address").value)).gateway;
+          await opening();
         } catch (error) {
-          $("error").textContent = readable(error);
-          $("save").disabled = false;
+          failed(error);
         }
       };
     </script>
