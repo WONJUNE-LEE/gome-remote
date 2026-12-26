@@ -20,7 +20,9 @@ use tauri::{
 };
 use url::Url;
 
-use crate::{address, bridge, clipboard::Clipboard, menu, size, smoke, tailnet, updater};
+use crate::{
+    address, bridge, clipboard::Clipboard, files::Files, menu, size, smoke, tailnet, updater,
+};
 
 const WINDOW: &str = "main";
 
@@ -38,6 +40,7 @@ pub struct Shared {
     pub viewer: Mutex<menu::Viewer>,
     pub updater: updater::Updater,
     pub clipboard: Clipboard,
+    pub files: Files,
     /// (full screen, maximised) as the page last heard it.
     window_state: Mutex<(bool, bool)>,
     /// What the next start opens the window at.
@@ -113,6 +116,7 @@ fn setup(app: &AppHandle, smoke: bool) -> Result<(), Box<dyn std::error::Error>>
         viewer: Mutex::default(),
         updater: updater::Updater::default(),
         clipboard: Clipboard::default(),
+        files: Files::default(),
         window_state: Mutex::default(),
         size: Mutex::new(size),
         #[cfg(windows)]
@@ -169,9 +173,12 @@ fn window(
         })
         .on_permission_request(|_, _| PermissionResponse::Deny)
         .on_page_load(|window, payload| {
-            // A new document knows nothing of the last one's key capture.
+            // A new document knows nothing of the last one's key capture and paste.
             if payload.event() == PageLoadEvent::Started {
                 key_capture(window.app_handle(), false);
+                if let Some(shared) = window.app_handle().try_state::<Shared>() {
+                    shared.files.cancel();
+                }
             }
         })
         .disable_drag_drop_handler();
@@ -383,10 +390,13 @@ pub fn open_gateway(app: &AppHandle) {
             return;
         }
     }
-    let proxy = on_tailnet(&gateway).then(|| shared.proxy.clone());
+    let client = client(app, Duration::from_secs(35));
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        let reachable = reachable(&gateway, proxy).await;
+        let reachable = match client {
+            Some(client) => reachable(&gateway, client).await,
+            None => false,
+        };
         let shared = app.state::<Shared>();
         if shared.attempt.load(Ordering::SeqCst) != attempt {
             return;
@@ -404,20 +414,21 @@ pub fn open_gateway(app: &AppHandle) {
     });
 }
 
+/// The app's own way to the gateway: through the node, like the window.
+pub fn client(app: &AppHandle, timeout: Duration) -> Option<reqwest::Client> {
+    let shared = app.state::<Shared>();
+    let builder = reqwest::Client::builder().timeout(timeout);
+    let builder = if on_tailnet(&shared.gateway()) {
+        builder.proxy(reqwest::Proxy::all(shared.proxy.as_str()).ok()?)
+    } else {
+        builder.no_proxy()
+    };
+    builder.build().ok()
+}
+
 /// Asks for the page before the window goes there: a gateway that is down is a failed
 /// request, or an error status from Tailscale Serve.
-async fn reachable(gateway: &str, proxy: Option<Url>) -> bool {
-    let builder = reqwest::Client::builder().timeout(Duration::from_secs(35));
-    let builder = match proxy {
-        Some(proxy) => match reqwest::Proxy::all(proxy.as_str()) {
-            Ok(proxy) => builder.proxy(proxy),
-            Err(_) => return false,
-        },
-        None => builder.no_proxy(),
-    };
-    let Ok(client) = builder.build() else {
-        return false;
-    };
+async fn reachable(gateway: &str, client: reqwest::Client) -> bool {
     match client.get(gateway).send().await {
         Ok(response) => response.status().as_u16() < 400,
         Err(error) => {

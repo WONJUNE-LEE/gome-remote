@@ -653,6 +653,44 @@ svg {
   text-align: center;
   pointer-events: none;
 }
+/* Files on their way to the remote computer */
+.file-progress {
+  position: absolute;
+  z-index: 6;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 9px 10px 9px 16px;
+  border-radius: 12px;
+  background: #23262d;
+  color: #f2f3f5;
+  white-space: nowrap;
+}
+.file-progress progress {
+  width: 140px;
+  height: 4px;
+  border: 0;
+  border-radius: 2px;
+  overflow: hidden;
+  appearance: none;
+  background: #3a3e47;
+}
+.file-progress progress::-webkit-progress-bar {
+  background: #3a3e47;
+}
+.file-progress progress::-webkit-progress-value {
+  background: var(--accent);
+}
+.file-progress button {
+  height: 30px;
+  background: #3a3e47;
+}
+.file-progress button:hover {
+  background: #4a4f5a;
+}
 /* The device's last picture, dimmed: behind the card while there is no live one. */
 .backdrop {
   position: absolute;

@@ -29,7 +29,12 @@ const ok = (text, concealed = false) => ({ ok: true, text, concealed });
 
 // A scripted local clipboard: every read() is a deferred the test settles by hand; the
 // timers are fake and only move when the test advances them.
-function rig({ target = "other", latin1Only = false, writeResult } = {}) {
+function rig({
+  target = "other",
+  latin1Only = false,
+  writeResult,
+  sendFiles,
+} = {}) {
   const reads = [];
   const writes = [];
   const sent = [];
@@ -69,6 +74,7 @@ function rig({ target = "other", latin1Only = false, writeResult } = {}) {
     remote,
     target,
     latin1Only,
+    sendFiles,
     notify: (k) => notices.push(k),
     setTimeout: (fn, ms) => {
       const id = nextId++;
@@ -910,4 +916,41 @@ test("end_releases_a_barrier_without_a_notice", async () => {
   r.s.end();
   assert.deepEqual(r.log, ["V"]);
   assert.deepEqual(r.notices, []);
+});
+
+test("files are sent at a paste only, and their paste key is held back", async () => {
+  const files = { id: "f1", count: 1 };
+  const copied = { ...ok(""), files };
+  const calls = [];
+  const r = rig({ sendFiles: (f) => calls.push(f.id) });
+  r.s.setViewFocused(true);
+  await r.answer(copied);
+  assert.deepEqual(calls, [], "copying alone sends nothing");
+  const paste = async (result) => {
+    r.log.length = 0;
+    r.s.pasteShortcut(key({ ctrlKey: true }));
+    r.event("V down");
+    r.event("V up");
+    await r.answer(result);
+  };
+  await paste(copied);
+  assert.deepEqual(calls, ["f1"]);
+  assert.deepEqual(r.log, ["V up"]);
+  r.s.filesSent(files);
+  await paste(copied);
+  assert.deepEqual(calls, ["f1"]);
+  assert.deepEqual(r.log, ["V down", "V up"], "they are there already");
+  // Text in between takes the remote clipboard; then the files have to go again.
+  await paste("text");
+  await paste(copied);
+  assert.deepEqual(calls, ["f1", "f1"]);
+  // And the other way round.
+  r.s.filesSent(files);
+  await paste("text");
+  assert.deepEqual(r.log, ["clipboard text", "V down", "V up"]);
+  // A lock screen takes no files.
+  r.s.setRemoteLocked(true);
+  await paste(copied);
+  assert.deepEqual(calls, ["f1", "f1"]);
+  assert.deepEqual(r.log, ["V down", "V up"]);
 });

@@ -1,7 +1,7 @@
-//! The page's clipboard: text only, only while the window has focus, at most 64 KiB to
-//! write. A refusal is a result, not an error, and clipboard text never reaches a log.
+//! The page's clipboard: text, and that there are files (files.rs), only while the window has
+//! focus; at most 64 KiB to write. A refusal is a result, not an error, and clipboard text never reaches a log.
 
-use std::sync::Mutex;
+use std::{path::PathBuf, sync::Mutex};
 
 use serde_json::{json, Value};
 
@@ -21,6 +21,16 @@ impl Clipboard {
             *slot = Some(arboard::Clipboard::new()?);
         }
         action(slot.as_mut().expect("just set"))
+    }
+
+    /// The files and folders copied in the file manager, if that is what was copied last.
+    pub fn files(&self, focused: bool) -> Option<Vec<PathBuf>> {
+        if !focused {
+            return None;
+        }
+        self.with(|clipboard| clipboard.get().file_list())
+            .ok()
+            .filter(|paths| !paths.is_empty())
     }
 
     pub fn read(&self, focused: bool) -> Value {
@@ -131,10 +141,33 @@ mod tests {
         assert_eq!(crlf("a\nb\r\nc\rd"), "a\r\nb\r\nc\r\nd");
     }
 
+    /// PowerShell puts files on the clipboard the way Explorer does.
+    #[cfg(windows)]
+    #[test]
+    fn files_copied_in_windows_are_read() {
+        let file = std::env::temp_dir().join(format!("보고서 {}.txt", std::process::id()));
+        std::fs::write(&file, b"x").unwrap();
+        let copy = format!("Set-Clipboard -LiteralPath '{}'", file.display());
+        let status = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-Command", &copy])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let files = Clipboard::default().files(true);
+        let _ = std::fs::remove_file(&file);
+        let names: Vec<_> = files
+            .unwrap()
+            .iter()
+            .map(|f| f.file_name().unwrap().to_owned())
+            .collect();
+        assert_eq!(names, [file.file_name().unwrap()]);
+    }
+
     #[test]
     fn refusals_touch_nothing() {
         let clipboard = Clipboard::default();
         assert_eq!(clipboard.read(false), refused("unfocused"));
+        assert_eq!(clipboard.files(false), None);
         assert_eq!(clipboard.write(false, "x", false), refused("unfocused"));
         let large = "가".repeat(MAX_BYTES / 3 + 1);
         assert_eq!(clipboard.write(true, &large, false), refused("too-large"));

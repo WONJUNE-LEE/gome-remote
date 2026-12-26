@@ -1,8 +1,9 @@
-//! The agent's HTTP interface for the gateway (spec D2, D5, D7): `GET /v1/status` and
-//! `POST /v1/sessions`. `route` holds every decision and is tested without a socket;
-//! `serve` only moves bytes. Any device of the tailnet can connect, so the caller's address is
+//! The agent's HTTP interface for the gateway (spec D2, D5, D7): `GET /v1/status`,
+//! `POST /v1/sessions` and the files to paste, `PUT`, `POST` and `DELETE /v1/files/<batch>`.
+//! `route` holds every decision and is tested without a socket; `serve` only moves bytes. Any device of the tailnet can connect, so the caller's address is
 //! checked before a byte is read, and nothing a caller does can end the listening.
 use crate::auth::{Backoff, Guard, Reject, RequestMeta};
+use crate::files::{self, Store};
 use crate::log_limit::LogLimiter;
 use crate::size::{self, Size};
 use crate::status::{Gate, Status};
@@ -10,6 +11,7 @@ use serde_json::{json, Value};
 use std::convert::Infallible;
 use std::io::{Read, Write};
 use std::net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -53,6 +55,8 @@ impl From<std::io::Error> for SessionFailure {
 pub trait Backend: Send + Sync {
     fn status(&self) -> Status;
     fn start_session(&self, request: SessionRequest) -> Result<String, SessionFailure>;
+    /// Makes these files the pasteboard's contents; false when the system did not take them.
+    fn copy_files(&self, files: &[PathBuf]) -> bool;
 }
 
 pub struct Head<'a> {
@@ -92,15 +96,17 @@ fn relock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 pub struct Router {
     guard: Guard,
     backend: Arc<dyn Backend>,
+    files: Store,
     backoff: Mutex<Backoff>,
     refusal_log: Mutex<LogLimiter>,
 }
 
 impl Router {
-    pub fn new(guard: Guard, backend: Arc<dyn Backend>) -> Self {
+    pub fn new(guard: Guard, backend: Arc<dyn Backend>, files: Store) -> Self {
         Router {
             guard,
             backend,
+            files,
             backoff: Mutex::new(Backoff::default()),
             refusal_log: Mutex::new(LogLimiter::default()),
         }
@@ -120,6 +126,9 @@ impl Router {
                 let delay = relock(&self.backoff).failed();
                 return Reply { delay, ..Reply::error(401, "unauthorized") };
             }
+        }
+        if let Some(batch) = head.path.strip_prefix("/v1/files/").filter(|name| files::is_batch(name)) {
+            return self.files(head, batch, body);
         }
         match (head.method, head.path) {
             ("GET", "/v1/status") => {
@@ -142,20 +151,42 @@ impl Router {
         }
     }
 
+    /// One step of a paste: a frame of it, its end (the files become the pasteboard), or its
+    /// cancellation. File names stay out of the log.
+    fn files(&self, head: &Head, batch: &str, body: &mut dyn Read) -> Reply {
+        let done = match head.method {
+            "PUT" => match whole(head, body, files::MAX_FRAME) {
+                Ok(frame) => self.files.put(batch, &frame),
+                Err(refusal) => return refusal,
+            },
+            "POST" => self.files.entries(batch).and_then(|entries| {
+                if !self.backend.copy_files(&entries) {
+                    return Err(std::io::Error::other("the pasteboard refused the files"));
+                }
+                self.files.tidy(batch);
+                Ok(())
+            }),
+            "DELETE" => self.files.remove(batch),
+            _ => return Reply::error(405, "method not allowed"),
+        };
+        match done {
+            Ok(()) => Reply::json(200, json!({ "ok": true })),
+            Err(e) => {
+                crate::log!("[files] {} failed: {e}", head.method);
+                let full = e.kind() == std::io::ErrorKind::StorageFull;
+                Reply::error(if full { 507 } else { 500 }, "files failed")
+            }
+        }
+    }
+
     fn create_session(&self, head: &Head, body: &mut dyn Read) -> Reply {
         if !head.content_type.map(|t| t.starts_with("application/json")).unwrap_or(false) {
             return Reply::error(415, "json required");
         }
-        let Some(length) = head.content_length else {
-            return Reply::error(411, "content-length required");
+        let bytes = match whole(head, body, MAX_BODY) {
+            Ok(bytes) => bytes,
+            Err(refusal) => return refusal,
         };
-        if length > MAX_BODY {
-            return Reply::error(413, "body too large");
-        }
-        let mut bytes = Vec::with_capacity(length as usize);
-        if body.take(length).read_to_end(&mut bytes).is_err() || bytes.len() as u64 != length {
-            return Reply::error(400, "body incomplete");
-        }
         let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
             return Reply::error(400, "invalid json");
         };
@@ -183,6 +214,21 @@ impl Router {
             }
         }
     }
+}
+
+/// The request's body, or the refusal of one that is too long or cut off.
+fn whole(head: &Head, body: &mut dyn Read, limit: u64) -> Result<Vec<u8>, Reply> {
+    let Some(length) = head.content_length else {
+        return Err(Reply::error(411, "content-length required"));
+    };
+    if length > limit {
+        return Err(Reply::error(413, "body too large"));
+    }
+    let mut bytes = Vec::with_capacity(length as usize);
+    if body.take(length).read_to_end(&mut bytes).is_err() || bytes.len() as u64 != length {
+        return Err(Reply::error(400, "body incomplete"));
+    }
+    Ok(bytes)
 }
 
 /// The count of requests being handled. A slot is returned when its guard is dropped,
@@ -341,6 +387,7 @@ mod tests {
         gate: Mutex<Option<Gate>>,
         started: AtomicBool,
         last_size: Mutex<Option<Size>>,
+        copied: Mutex<Vec<PathBuf>>,
     }
     impl Backend for Fake {
         fn status(&self) -> Status {
@@ -361,13 +408,25 @@ mod tests {
             *self.last_size.lock().unwrap() = Some(request.size);
             Ok("v=0\r\nanswer".to_string())
         }
+        fn copy_files(&self, files: &[PathBuf]) -> bool {
+            *self.copied.lock().unwrap() = files.to_vec();
+            !files.is_empty()
+        }
     }
 
     fn router() -> (Router, Arc<Fake>) {
-        let fake =
-            Arc::new(Fake { gate: Mutex::new(None), started: AtomicBool::new(false), last_size: Mutex::new(None) });
+        router_with(Store::new("/nonexistent".into()))
+    }
+
+    fn router_with(files: Store) -> (Router, Arc<Fake>) {
+        let fake = Arc::new(Fake {
+            gate: Mutex::new(None),
+            started: AtomicBool::new(false),
+            last_size: Mutex::new(None),
+            copied: Mutex::default(),
+        });
         let guard = Guard::new("100.64.0.20:18471".parse().unwrap(), "100.64.0.10".parse().unwrap(), TOKEN.into());
-        (Router::new(guard, fake.clone()), fake)
+        (Router::new(guard, fake.clone(), files), fake)
     }
 
     fn head<'a>(method: &'a str, path: &'a str, auth: &'a str, length: Option<u64>) -> Head<'a> {
@@ -498,6 +557,34 @@ mod tests {
         let reply = post(&r, GOOD_BODY);
         assert_eq!(reply.status, 403);
         assert_eq!(serde_json::from_str::<Value>(&reply.body).unwrap()["code"], "permission");
+    }
+
+    #[test]
+    fn a_batch_of_files_becomes_the_pasteboard_or_goes_away() {
+        use crate::files::tests::{frame, Temp, BATCH};
+        let dir = Temp::new("http");
+        let (r, fake) = router_with(Store::new(dir.0.clone()));
+        let path = format!("/v1/files/{BATCH}");
+        let ask = |method: &str, body: &[u8]| {
+            r.route(&head(method, &path, BEARER, Some(body.len() as u64)), &mut { body }).status
+        };
+        let data = vec![7; 2 << 20];
+        let first = frame(json!({"path": ["a.bin"], "offset": 0}), &data);
+        assert_eq!(ask("PUT", &first), 200);
+        assert_eq!(ask("PUT", &first), 500, "a frame that does not fit is refused");
+        assert_eq!(ask("POST", b""), 200);
+        assert_eq!(*fake.copied.lock().unwrap(), [dir.0.join(BATCH).join("a.bin")]);
+        assert_eq!(ask("DELETE", b""), 200);
+        assert!(!dir.0.join(BATCH).exists());
+        assert_eq!(ask("POST", b""), 500, "nothing to paste");
+        assert_eq!(ask("GET", b""), 405);
+        let huge = head("PUT", &path, BEARER, Some(files::MAX_FRAME + 1));
+        assert_eq!(r.route(&huge, &mut std::io::empty()).status, 413);
+        let elsewhere = head("PUT", "/v1/files/..", BEARER, Some(0));
+        assert_eq!(r.route(&elsewhere, &mut std::io::empty()).status, 404);
+        let stranger = head("PUT", &path, "Bearer nope", Some(first.len() as u64));
+        assert_eq!(r.route(&stranger, &mut first.as_slice()).status, 401);
+        assert!(!dir.0.join(BATCH).exists());
     }
 
     #[test]

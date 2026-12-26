@@ -78,6 +78,9 @@ mod bench {
         fn write(&self, _text: &str, _concealed: bool) -> i64 {
             0
         }
+        fn write_files(&self, _files: &[std::path::PathBuf]) -> bool {
+            false
+        }
         fn console_locked(&self) -> bool {
             false
         }

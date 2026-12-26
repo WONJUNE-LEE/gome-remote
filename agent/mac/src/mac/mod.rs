@@ -12,6 +12,7 @@ pub mod wake;
 
 use crate::auth::Guard;
 use crate::config::{self, AgentConfig, FileMeta, Kind};
+use crate::files::Store;
 use crate::http::{self, Router};
 use crate::paths::{self, ConfigOwner, Paths};
 use std::net::SocketAddr;
@@ -85,7 +86,7 @@ pub fn run() {
     let address = SocketAddr::new(config.bind, config.port);
     let guard = Guard::new(address, config.gateway, token);
     let backend = Arc::new(agent::sessions(config.bind));
-    let router = Arc::new(Router::new(guard, backend));
+    let router = Arc::new(Router::new(guard, backend, Store::new(paths::pasted_files(&home))));
     std::thread::spawn(move || {
         let Err(e) = http::serve(address, router);
         crate::log!("gome-remote-agent: {e:#}");

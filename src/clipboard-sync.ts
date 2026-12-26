@@ -51,8 +51,13 @@ export function isPasteShortcut(
   return insert && e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey;
 }
 
+// Files on the local clipboard: the same ones keep their id.
+export interface LocalFiles {
+  id: string;
+  count: number;
+}
 export type LocalResult =
-  | { ok: true; text: string; concealed: boolean }
+  | { ok: true; text: string; concealed: boolean; files?: LocalFiles }
   | { ok: false; reason: "unfocused" | "failed" | "denied" };
 export interface LocalClipboard {
   read(): Promise<LocalResult>;
@@ -78,6 +83,9 @@ export interface SyncDeps {
   setTimeout: typeof setTimeout;
   clearTimeout: typeof clearTimeout;
   latin1Only?: boolean;
+  // Files are pasted: the paste keys were held back, and are pressed again (filesSent) once
+  // the remote computer has the files.
+  sendFiles?(files: LocalFiles): void;
 }
 export interface ClipboardSync {
   // `read: false` marks the view focused (and turns the watch on) without reading the
@@ -93,6 +101,8 @@ export interface ClipboardSync {
   // The remote clipboard now holds exactly this text (the page put it there): it becomes the
   // baseline, so the remote announcing it back is not written to the local clipboard.
   markSynced(text: string): void;
+  // The remote clipboard now holds these files: pasting them again is a plain paste.
+  filesSent(files: LocalFiles): void;
   end(): void;
 }
 
@@ -114,6 +124,8 @@ export function createClipboardSync(deps: SyncDeps): ClipboardSync {
   let locked = false;
   // The normalised text last sent to or received from the remote computer.
   let lastSynced: string | undefined;
+  // The files the remote clipboard holds, when it was files that were pasted last.
+  let lastFiles: string | undefined;
   // The refusal a focus trigger already told the user about, so one text is not repeated.
   let refused: string | undefined;
   let epoch = 0;
@@ -168,6 +180,15 @@ export function createClipboardSync(deps: SyncDeps): ClipboardSync {
       }
       return;
     }
+    if (result.files) {
+      // Nothing is sent before it is pasted; a lock screen takes none.
+      if (!paste || locked || !deps.sendFiles) return;
+      if (result.files.id === lastFiles) return;
+      // The first thing held behind the barrier is the paste itself.
+      held.shift();
+      deps.sendFiles(result.files);
+      return;
+    }
     if (!paste && read.epoch !== epoch) return;
     const text = normaliseNewlines(result.text);
     if (text === "") return;
@@ -177,8 +198,10 @@ export function createClipboardSync(deps: SyncDeps): ClipboardSync {
     if (utf8Length(text) > MAX_CLIPBOARD_BYTES)
       return void refuse("too-large", text, paste);
     const sent = remote.sendClipboard(text, result.concealed);
-    if (sent === "sent") lastSynced = text;
-    else if (sent === "too-large") refuse("too-large", text, paste);
+    if (sent === "sent") {
+      lastSynced = text;
+      lastFiles = undefined;
+    } else if (sent === "too-large") refuse("too-large", text, paste);
   };
 
   const settle = (mine: Flight, result: LocalResult) => {
@@ -294,6 +317,7 @@ export function createClipboardSync(deps: SyncDeps): ClipboardSync {
       epoch++;
       const before = lastSynced;
       lastSynced = normalised;
+      lastFiles = undefined;
       const failed = () => {
         if (lastSynced === normalised) lastSynced = before;
       };
@@ -329,6 +353,11 @@ export function createClipboardSync(deps: SyncDeps): ClipboardSync {
     },
     markSynced(text) {
       lastSynced = normaliseNewlines(text);
+      lastFiles = undefined;
+    },
+    filesSent(files) {
+      lastFiles = files.id;
+      lastSynced = undefined;
     },
     end() {
       closeBarrier();
@@ -338,6 +367,7 @@ export function createClipboardSync(deps: SyncDeps): ClipboardSync {
       focused = false;
       locked = false;
       lastSynced = undefined;
+      lastFiles = undefined;
       refused = undefined;
     },
   };

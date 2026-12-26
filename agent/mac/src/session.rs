@@ -16,6 +16,7 @@ use crate::status::{screen_of, Accessibility, DisplayState, Status};
 use capture::{begin_capture, stop_if_idle, RestartBudget};
 use std::any::Any;
 use std::net::IpAddr;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, Weak};
 use std::time::Duration;
@@ -355,6 +356,10 @@ impl Backend for Sessions {
             last_capture_at: parts.capture.last_capture_at(),
             version: VERSION,
         }
+    }
+
+    fn copy_files(&self, files: &[PathBuf]) -> bool {
+        self.core.board().write_files(files)
     }
 
     fn start_session(&self, request: SessionRequest) -> Result<String, SessionFailure> {

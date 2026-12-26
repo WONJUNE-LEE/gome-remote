@@ -6,7 +6,8 @@ use crate::mac::system;
 use objc2::rc::{autoreleasepool, Retained};
 use objc2::runtime::{AnyClass, NSObject};
 use objc2::{msg_send, sel};
-use objc2_foundation::{NSArray, NSData, NSString};
+use objc2_foundation::{NSArray, NSData, NSString, NSURL};
+use std::path::PathBuf;
 
 // NSPasteboard lives in AppKit; linking it makes the class resolvable by name.
 #[link(name = "AppKit", kind = "framework")]
@@ -128,6 +129,23 @@ impl Board for Pasteboard {
         self.change_count()
     }
 
+    fn write_files(&self, files: &[PathBuf]) -> bool {
+        autoreleasepool(|_| {
+            let urls: Vec<Retained<NSURL>> = files
+                .iter()
+                .filter_map(|file| Some(NSURL::fileURLWithPath(&NSString::from_str(file.to_str()?))))
+                .collect();
+            if urls.is_empty() || urls.len() != files.len() {
+                return false;
+            }
+            let urls = NSArray::from_retained_slice(&urls);
+            unsafe {
+                let _: isize = msg_send![&*self.board, prepareForNewContentsWithOptions: CURRENT_HOST_ONLY];
+                msg_send![&*self.board, writeObjects: &*urls]
+            }
+        })
+    }
+
     fn console_locked(&self) -> bool {
         system::console_locked()
     }
@@ -162,6 +180,22 @@ mod tests {
         let b = Pasteboard::unique();
         b.declare_only_non_text();
         assert_eq!(b.read(), PasteRead::NoText);
+    }
+
+    #[test]
+    fn files_are_what_finder_reads_and_no_text_for_the_page() {
+        let b = Pasteboard::unique();
+        let files = [PathBuf::from("/private/tmp/보고서 1.txt"), PathBuf::from("/private/tmp/폴더")];
+        assert!(b.write_files(&files));
+        assert_eq!(b.read(), PasteRead::NoText);
+        // The list of paths older programs ask for is derived from the URLs, with Hangul taken
+        // apart, which names the same file.
+        let ty = NSString::from_str("NSFilenamesPboardType");
+        let paths: Option<Retained<NSArray<NSString>>> = unsafe { msg_send![&*b.board, propertyListForType: &*ty] };
+        let whole = |p: Retained<NSString>| p.precomposedStringWithCanonicalMapping().to_string().into();
+        let paths: Vec<PathBuf> = paths.unwrap().iter().map(whole).collect();
+        assert_eq!(paths, files);
+        assert!(!b.write_files(&[]));
     }
 
     /// `IOConsoleLocked` as `ioreg` prints it on the I/O Registry root; absent means false.

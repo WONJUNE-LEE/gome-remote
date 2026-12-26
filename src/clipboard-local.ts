@@ -21,6 +21,9 @@ export function bridgeClipboard(desktop: BridgeClipboard): LocalClipboard {
             ok: true,
             text: result.text,
             concealed: result.concealed === true,
+            ...(typeof result.files?.id === "string"
+              ? { files: result.files }
+              : {}),
           };
         return { ok: false, reason: failure(result) };
       } catch {

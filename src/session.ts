@@ -9,6 +9,7 @@ import {
   createClipboardSync,
   type ClipboardSync,
 } from "./clipboard-sync";
+import { createFilePaste } from "./file-paste";
 import { connectFailure, createSessionFlow } from "./flow";
 import { createGuacamoleSession, type GuacamoleSession } from "./guacamole";
 import { deviceNote, deviceScreen, type Home } from "./home";
@@ -19,6 +20,7 @@ import {
   el,
   hideNotice,
   hideToast,
+  showFileProgress,
   showNotice,
   showScreen,
   showToast,
@@ -88,6 +90,14 @@ export function createViewer(home: Home) {
   const keys = createKeys({
     surface: () => (flow.active ? session?.element : undefined),
     toggleFullscreen: () => void setFullscreen(!fullscreen),
+  });
+
+  const filePaste = createFilePaste({
+    send: api.sendFiles,
+    cancel: api.cancelFiles,
+    progress: showFileProgress,
+    notify: showNotice,
+    setTimeout: (callback, ms) => setTimeout(callback, ms),
   });
 
   // ---- the bar, the app's menu and full screen ----
@@ -189,6 +199,7 @@ export function createViewer(home: Home) {
     keys.update(flow.active);
   }
   function endSync() {
+    filePaste.cancel();
     sync?.end();
     sync = undefined;
     syncFocused = false;
@@ -249,6 +260,11 @@ export function createViewer(home: Home) {
   for (const type of ["pointerdown", "keydown"])
     window.addEventListener(type, touched, true);
   window.addEventListener("focus", touched);
+  window.addEventListener("keydown", filePaste.keydown, true);
+  window.addEventListener("keyup", filePaste.keyup, true);
+  window.addEventListener("pointerdown", filePaste.pointerdown, true);
+  window.addEventListener("blur", filePaste.blur);
+  api.onFileProgress(({ sent, total }) => filePaste.progress(sent, total));
 
   function sessionEnded(reason?: string) {
     session?.release();
@@ -372,6 +388,13 @@ export function createViewer(home: Home) {
         remote: opened,
         target: toMac ? (swapKeys ? "mac-swapped" : "mac") : "other",
         notify: mine((key) => showNotice(NOTICE_TEXT[key])),
+        sendFiles: mine((files) => {
+          void filePaste.start(files, {
+            target: target.id,
+            sent: (files) => thisSync?.filesSent(files),
+            paste: () => opened.pasteShortcut(),
+          });
+        }),
         setTimeout: ((callback: () => void, ms?: number) =>
           setTimeout(callback, ms)) as typeof setTimeout,
         clearTimeout: ((id?: ReturnType<typeof setTimeout>) =>
@@ -522,6 +545,10 @@ export function createViewer(home: Home) {
     flow.resize(size.width, size.height);
   };
   el("text-input").onclick = openTextDialog;
+  el("file-cancel").onclick = () => {
+    filePaste.cancel();
+    session?.focus();
+  };
   el("paste-remote").onclick = () => {
     pasteClipboard();
     // Typing goes to the remote screen again, and Space/Enter do not press the button twice.

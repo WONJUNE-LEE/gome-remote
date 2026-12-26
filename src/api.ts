@@ -148,6 +148,13 @@ export const api = {
     ? (address: string, port: number) =>
         window.desktop!.mediaRelay(address, port)
     : undefined,
+  // Pasting files: only the app (version 8) can read the ones copied on this computer.
+  sendFiles: (target: string, files: string) =>
+    window.desktop!.sendFiles!(target, files),
+  cancelFiles: () => void window.desktop!.cancelFiles!().catch(() => {}),
+  onFileProgress: (
+    callback: (progress: { sent: number; total: number }) => void,
+  ) => void (appMode && window.desktop!.onFileProgress?.(callback)),
   fullscreen: (enabled: boolean) => native.fullscreen(enabled),
   fullscreenState: () => native.fullscreenState(),
   onFullscreenChange: (callback: (enabled: boolean) => void) =>

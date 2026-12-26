@@ -3,6 +3,7 @@
 //! that decides what to send and what to write joins it later.
 use crate::keymap::modifier_flag;
 use crate::protocol;
+use std::path::PathBuf;
 use std::time::Duration;
 
 /// The longest clipboard text either side sends, in UTF-8 bytes.
@@ -66,6 +67,8 @@ pub trait Board: Send + Sync {
     /// Replaces the pasteboard text for this Mac only (no Universal Clipboard); returns the
     /// change count after the write.
     fn write(&self, text: &str, concealed: bool) -> i64;
+    /// Replaces the contents with these files, for this Mac only; false when it did not work.
+    fn write_files(&self, files: &[PathBuf]) -> bool;
     /// `IOConsoleLocked` (D5), not the CGS screen-lock flag.
     fn console_locked(&self) -> bool;
 }
@@ -398,6 +401,9 @@ pub(crate) mod tests {
         fn write(&self, text: &str, concealed: bool) -> i64 {
             self.writes.lock().unwrap().push((text.to_string(), concealed));
             self.bump()
+        }
+        fn write_files(&self, _files: &[PathBuf]) -> bool {
+            false
         }
         fn console_locked(&self) -> bool {
             self.locked.load(std::sync::atomic::Ordering::SeqCst)

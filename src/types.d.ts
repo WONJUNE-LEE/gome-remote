@@ -48,7 +48,13 @@ interface ViewerState {
 type WindowControl = "minimize" | "toggle-maximize" | "close" | "drag";
 type CapturedKey = { type: "keydown" | "keyup" } & KeyboardEventInit;
 type ClipboardRead =
-  | { ok: true; text: string; concealed: boolean }
+  | {
+      ok: true;
+      text: string;
+      concealed: boolean;
+      // Version 8: files were copied, not text.
+      files?: { id: string; count: number };
+    }
   | { ok: false; reason: "unfocused" | "failed" };
 type ClipboardWrite =
   | { ok: true; concealed: boolean }
@@ -63,12 +69,22 @@ interface NativeBridge {
 interface DesktopBridge extends NativeBridge {
   bridgeVersion?: number;
   openSetup(): Promise<void>;
-  // Text only, answered only while the window has focus.
+  // Answered only while the window has focus.
   readClipboard(): Promise<ClipboardRead>;
   writeClipboard(
     text: string,
     opts?: { concealed?: boolean },
   ): Promise<ClipboardWrite>;
+  // Version 8. Sends the files readClipboard told of to a target's clipboard; no error when
+  // it was cancelled.
+  sendFiles?(
+    target: string,
+    files: string,
+  ): Promise<{ ok: true } | { ok: false; error?: string }>;
+  cancelFiles?(): Promise<void>;
+  onFileProgress?(
+    callback: (progress: { sent: number; total: number }) => void,
+  ): () => void;
   updateState(): Promise<UpdateState>;
   checkUpdate(): Promise<void>;
   restartUpdate(): Promise<void>;

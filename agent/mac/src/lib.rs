@@ -5,6 +5,7 @@ pub mod bitrate;
 pub mod black;
 pub mod clipboard;
 pub mod config;
+pub mod files;
 pub mod frame;
 pub mod http;
 pub mod keepalive;

@@ -55,9 +55,9 @@ fn expected() -> Value {
     let mut desktop = functions(
         "windowControl onMaximizedChange fullscreen fullscreenState onFullscreenChange \
          viewerState onViewerAction readClipboard writeClipboard keyCapture onCapturedKey \
-         mediaRelay openSetup updateState checkUpdate restartUpdate onUpdateReady",
+         sendFiles cancelFiles onFileProgress mediaRelay openSetup updateState checkUpdate restartUpdate onUpdateReady",
     );
-    desktop.insert("bridgeVersion".into(), json!(7));
+    desktop.insert("bridgeVersion".into(), json!(8));
     desktop.insert(
         "titleBar".into(),
         json!(if mac { "inset" } else { "buttons" }),

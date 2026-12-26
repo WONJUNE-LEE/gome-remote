@@ -1,5 +1,5 @@
 // Injected into the main frame of the app's window before the page's own scripts. It gives
-// window.desktop (bridge version 7) and, on the local address page only,
+// window.desktop (bridge version 8) and, on the local address page only,
 // window.desktopSetup. The app checks the caller of every call (bridge.rs), so these grant
 // nothing to any other page.
 //
@@ -7,7 +7,8 @@
 // viewerState resolution, 3 the protocol "agent", 4 the clipboard, 5 the updater,
 // 6 mediaRelay. Version 7 adds the window (titleBar, windowControl, onMaximizedChange) and
 // the native key capture (keyCaptureSupported, keyCapture, onCapturedKey), and drops
-// keyLockSupported and keyLock.
+// keyLockSupported and keyLock. Version 8 adds pasting files: `files` in what readClipboard
+// answers, sendFiles, cancelFiles and onFileProgress.
 function bridge(platform) {
   const call = (method, args) =>
     window.__TAURI_INTERNALS__
@@ -29,7 +30,7 @@ function bridge(platform) {
   const onMaximized = on("maximized");
 
   const desktop = {
-    bridgeVersion: 7,
+    bridgeVersion: 8,
     // "buttons": no OS title bar, the page draws the window buttons and the drag area.
     // "inset": the Mac's traffic lights sit over the left of the page's 40px top bar.
     titleBar: platform === "macos" ? "inset" : "buttons",
@@ -53,6 +54,9 @@ function bridge(platform) {
     onViewerAction: on("viewer-action"),
     readClipboard: () => call("readClipboard"),
     writeClipboard: (text, opts) => call("writeClipboard", { text, opts }),
+    sendFiles: (target, files) => call("sendFiles", { target, files }),
+    cancelFiles: () => call("cancelFiles"),
+    onFileProgress: on("file-progress"),
     keyCaptureSupported: platform === "windows",
     keyCapture: (enabled) => call("keyCapture", enabled),
     onCapturedKey: on("key"),

@@ -7,6 +7,7 @@ mod address;
 mod app;
 mod bridge;
 mod clipboard;
+mod files;
 #[cfg(windows)]
 mod hook;
 #[cfg_attr(not(windows), allow(dead_code))]

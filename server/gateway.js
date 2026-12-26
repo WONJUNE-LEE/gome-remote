@@ -6,11 +6,13 @@ import { WebSocketServer } from "ws";
 import { bridge } from "./tunnel.js";
 import { ManageError } from "./targets.js";
 import { AgentError, createAgentClient } from "./agent-client.js";
+import { createLinuxFiles } from "./linux-files.js";
 import {
   Refusal,
   badInput,
   json,
   noContent,
+  readBody,
   readObject,
   serveFile,
 } from "./http.js";
@@ -24,6 +26,16 @@ export const AGENT_MESSAGES = {
   unavailable: "연결할 수 없습니다.",
 };
 const AGENT_BODY_LIMIT = 64 * 1024;
+// 2 MiB of a file and the line that says where it goes (desktop/src/files.rs).
+const FRAME_LIMIT = (2 << 20) + (64 << 10);
+export const FILES_MESSAGES = {
+  unsupported: "이 기기에는 파일을 붙여넣을 수 없습니다.",
+  outdated:
+    "Mac의 Gome Remote 에이전트를 새 버전으로 바꿔야 파일을 붙여넣을 수 있습니다.",
+  space: "원격 컴퓨터에 남은 공간이 부족합니다.",
+  unavailable: "원격 컴퓨터에 파일을 보낼 수 없습니다. 연결을 확인해주세요.",
+  failed: "원격 컴퓨터에 파일을 저장하지 못했습니다.",
+};
 
 export class Tickets {
   #entries = new Map();
@@ -153,6 +165,7 @@ export function createGateway(
     now = Date.now,
     agent = createAgentClient({ now }),
     log = console.error,
+    linuxFiles = createLinuxFiles({ log }),
   } = {},
 ) {
   const tickets = new Tickets(now);
@@ -318,6 +331,39 @@ export function createGateway(
     json(res, 200, { sdp: answer });
   }
 
+  // Files pasted into a target, sent by the app in frames that go through as they are.
+  // PUT brings a frame, POST ends the paste (the files become the remote clipboard),
+  // DELETE gives it up.
+  async function pasteFiles(req, res, _login, id, batch) {
+    const frame =
+      req.method === "PUT" ? await readBody(req, FRAME_LIMIT) : undefined;
+    const target = config.targets.find((t) => t.id === id);
+    if (!target) throw new Refusal(404, "등록된 서버를 찾을 수 없습니다.");
+    let problem = "unsupported";
+    if (target.protocol === "agent") {
+      const credential = await credentials.lookup(target);
+      problem = credential
+        ? await agent.files(
+            target,
+            credential.agentToken,
+            req.method,
+            batch,
+            frame,
+          )
+        : "unavailable";
+    } else if (target.filesCommand) {
+      const step = { PUT: "put", POST: "paste", DELETE: "remove" }[req.method];
+      problem = await linuxFiles[step](target, batch, frame);
+    }
+    if (problem)
+      throw new Refusal(
+        409,
+        FILES_MESSAGES[problem] ?? FILES_MESSAGES.failed,
+        problem,
+      );
+    noContent(res);
+  }
+
   // Method and path of every API call; a write also needs the page's own Origin.
   const routes = [
     [
@@ -339,6 +385,12 @@ export function createGateway(
       manage.setCredential,
       "write",
     ],
+    ...["PUT", "POST", "DELETE"].map((method) => [
+      method,
+      /^\/api\/targets\/([a-z0-9-]{1,64})\/files\/([0-9a-f]{32})$/,
+      pasteFiles,
+      "write",
+    ]),
   ];
   async function answerApi(req, res, pathname) {
     const login = identify(req);
@@ -350,7 +402,7 @@ export function createGateway(
       const match = method === req.method && pattern.exec(pathname);
       if (!match) continue;
       if (write && origin !== config.publicOrigin) throw foreign();
-      return handler(req, res, login, match[1]);
+      return handler(req, res, login, match[1], match[2]);
     }
     throw new Refusal(404, "Not found.");
   }
@@ -413,6 +465,7 @@ export function createGateway(
     async close() {
       clearInterval(sweep);
       tickets.clear();
+      linuxFiles.close();
       for (const ws of sockets.clients) ws.terminate();
       sockets.close();
       await new Promise((resolveClose) => server.close(resolveClose));
